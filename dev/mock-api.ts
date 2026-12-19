@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
+import { MAX_CONFIG_BYTES, parseConfigWriteBody, prepareConfigSave } from "../functions/_lib/config-validation.ts";
 
 type Next = (err?: unknown) => void;
 type Req = IncomingMessage;
@@ -28,11 +29,21 @@ function send(res: Res, status: number, body: string | Buffer, headers: Record<s
   res.end(body);
 }
 
-function readBody(req: Req): Promise<string> {
+function readBody(req: Req, maxBytes?: number): Promise<string | null> {
   return new Promise((resolve) => {
-    let data = "";
-    req.on("data", (chunk: string) => (data += chunk));
-    req.on("end", () => resolve(data));
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let tooLarge = false;
+    req.on("data", (chunk: string | Buffer) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      total += buf.byteLength;
+      if (maxBytes !== undefined && total > maxBytes) {
+        tooLarge = true;
+        return;
+      }
+      if (!tooLarge) chunks.push(buf);
+    });
+    req.on("end", () => resolve(tooLarge ? null : Buffer.concat(chunks).toString("utf8")));
   });
 }
 
@@ -60,6 +71,9 @@ export function mockApi(): Plugin {
     name: "mock-ah-api",
     apply: "serve",
     configureServer(server: ViteDevServer) {
+      let savedConfig: string | null | undefined;
+      const currentConfig = (): string | null => (savedConfig === undefined ? (savedConfig = readFixture("config-alerts")) : savedConfig);
+
       server.middlewares.use(async (req: Req, res: Res, next: Next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
         if (!url.pathname.startsWith("/api/")) return next();
@@ -88,7 +102,26 @@ export function mockApi(): Plugin {
         if ((market && !PUBLIC && !signedIn) || (admin && !signedIn)) return reply(401, '{"error":"unauthorized"}');
 
         if (url.pathname === "/api/admin/config") {
-          const file = readFixture("config-alerts");
+          if (req.method === "POST") {
+            const declared = Number(req.headers["content-length"]);
+            if (Number.isFinite(declared) && declared > MAX_CONFIG_BYTES) {
+              return reply(413, JSON.stringify({ error: "payload_too_large", max_bytes: MAX_CONFIG_BYTES }));
+            }
+            const rawBody = await readBody(req, MAX_CONFIG_BYTES);
+            if (rawBody === null) {
+              return reply(413, JSON.stringify({ error: "payload_too_large", max_bytes: MAX_CONFIG_BYTES }));
+            }
+            const parsed = parseConfigWriteBody(rawBody);
+            if (!parsed.ok) return reply(parsed.status, JSON.stringify(parsed.body));
+            const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentConfig());
+            if (!prepared.ok) return reply(prepared.status, JSON.stringify(prepared.body));
+            savedConfig = prepared.serialized;
+            return reply(200, prepared.serialized);
+          }
+          if (req.method && req.method !== "GET") {
+            return reply(405, '{"error":"method_not_allowed"}', { Allow: "GET, POST" });
+          }
+          const file = currentConfig();
           return file ? reply(200, file) : reply(404, '{"error":"not_found","key":"config:alerts"}');
         }
         const key = url.pathname.replace(/^\/api\/(market|admin)\//, "").replace("/", ":"); // items/3 → items:3
