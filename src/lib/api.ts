@@ -16,9 +16,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
-  if (res.status === 401 && !path.startsWith("/api/auth/")) window.location.replace("/login");
+  if (res.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+    window.location.replace("/login");
+  }
   if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }

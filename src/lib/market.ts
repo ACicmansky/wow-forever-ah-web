@@ -2,7 +2,7 @@
  * Client market data store (in-memory cached fetches) and pure filtering, sorting,
  * pricing, chart-windowing, and order-book bait-analysis helpers.
  */
-import { ApiError } from "./api";
+import { request } from "./api";
 import { catalogItems } from "../types/ah";
 import type { Bar, CatalogItem, CatalogPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
 
@@ -93,13 +93,6 @@ const nameCollator = new Intl.Collator("en", { sensitivity: "base" });
 let catalogPromise: Promise<CatalogItem[]> | null = null;
 const shardPromises = new Map<number, Promise<ItemShardPayload>>();
 
-async function apiFetch<T>(path: string): Promise<T> {
-  const res = await fetch(path);
-  if (res.status === 401 && typeof window !== "undefined") window.location.replace("/login");
-  if (!res.ok) throw new ApiError(res.status, await res.text());
-  return (await res.json()) as T;
-}
-
 export function shardForItem(itemId: number): number {
   if (!Number.isInteger(itemId) || itemId < 0) throw new RangeError(`Invalid itemId: ${itemId}`);
   return itemId % SHARD_COUNT;
@@ -108,7 +101,7 @@ export function shardForItem(itemId: number): number {
 /** Fetches `/api/market/catalog` once and caches the unpacked rows in module memory. */
 export function fetchCatalog(force = false): Promise<CatalogItem[]> {
   if (!force && catalogPromise) return catalogPromise;
-  const pending = apiFetch<CatalogPayload>("/api/market/catalog")
+  const pending = request<CatalogPayload>("/api/market/catalog")
     .then((payload) => catalogItems(payload))
     .catch((err: unknown) => {
       if (catalogPromise === pending) catalogPromise = null;
@@ -125,7 +118,7 @@ export function fetchItemShard(itemId: number, force = false): Promise<ItemShard
     const cached = shardPromises.get(shard);
     if (cached) return cached;
   }
-  const pending = apiFetch<ItemShardPayload>(`/api/market/items/${shard}`).catch((err: unknown) => {
+  const pending = request<ItemShardPayload>(`/api/market/items/${shard}`).catch((err: unknown) => {
     if (shardPromises.get(shard) === pending) shardPromises.delete(shard);
     throw err;
   });
@@ -195,9 +188,9 @@ function matchesQuality(item: CatalogItem, quality: string): boolean {
 function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): number | null {
   switch (key) {
     case "min_price":
-      return item.min_price;
+      return item.min_price > 0 ? item.min_price : null;
     case "low30":
-      return item.low30;
+      return item.low30 > 0 ? item.low30 : null;
     case "median_7d":
       return item.median_7d;
     case "delta_pct":

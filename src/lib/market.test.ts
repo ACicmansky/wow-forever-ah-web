@@ -258,6 +258,31 @@ describe("filterAndSortCatalog", () => {
 
     expect(SAMPLE_ITEMS.map((i) => i.item_id)).toEqual(snapshot);
   });
+
+  test("sorts unpriced rows (min_price/low30 = 0) last in both directions like null", () => {
+    const soldOut = makeItem({
+      item_id: 4242,
+      name: "Sold Out Flux",
+      min_price: 0,
+      low30: 0,
+      median_7d: 5000,
+      supply: 0,
+      sold_low_day: 3,
+    });
+    const items = [...SAMPLE_ITEMS, soldOut];
+
+    const byLow30Asc = filterAndSortCatalog(items, { sortBy: "low30", sortDir: "asc" });
+    expect(byLow30Asc[0]!.item_id).toBe(118); // 5c Minor Healing Potion is the cheapest real listing
+    expect(byLow30Asc[byLow30Asc.length - 1]!.item_id).toBe(4242);
+
+    const byMinAsc = filterAndSortCatalog(items, { sortBy: "min_price", sortDir: "asc" });
+    expect(byMinAsc[0]!.item_id).toBe(118);
+    expect(byMinAsc[byMinAsc.length - 1]!.item_id).toBe(4242);
+
+    const byLow30Desc = filterAndSortCatalog(items, { sortBy: "low30", sortDir: "desc" });
+    expect(byLow30Desc[0]!.item_id).toBe(15758); // 400000c Pattern is the priciest visible low30
+    expect(byLow30Desc[byLow30Desc.length - 1]!.item_id).toBe(4242);
+  });
 });
 
 describe("vendorAhFloor & delta helpers", () => {
@@ -434,14 +459,14 @@ describe("fetchCatalog & fetchItemShard caching", () => {
     expect(first).toBe(second);
     expect(first[0]!.name).toBe("Thorium Bar");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/market/catalog");
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/market/catalog", undefined);
 
     // Two items in the same shard (12359 % 16 === 7 and 7 % 16 === 7) share one cached fetch.
     const s1 = await fetchItemShard(12359);
     const s2 = await fetchItemShard(7);
     expect(s1).toBe(s2);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/market/items/7");
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/market/items/7", undefined);
   });
 });
 

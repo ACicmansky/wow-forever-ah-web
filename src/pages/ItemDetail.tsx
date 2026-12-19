@@ -34,7 +34,7 @@ function parseItemId(raw: string): number | null {
 }
 
 function describeError(err: unknown): string {
-  if (err instanceof ApiError && err.status === 404) return "Item shard snapshot is not available yet (404).";
+  if (err instanceof ApiError && err.status === 404) return "Market snapshot is not published yet (404).";
   return err instanceof Error ? err.message : String(err);
 }
 
