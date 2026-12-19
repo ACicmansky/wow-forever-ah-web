@@ -1,0 +1,9 @@
+# Cloudflare Pages: static SPA from `dist` + Pages Functions from `functions/`.
+name = "wow-forever-ah-web"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+# Replace the id with your namespace: `wrangler kv namespace create AH_KV` (README → Cloudflare setup).
+[[kv_namespaces]]
+binding = "AH_KV"
+id = "00000000000000000000000000000000"

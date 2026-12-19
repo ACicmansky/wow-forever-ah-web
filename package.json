@@ -1,0 +1,33 @@
+{
+  "name": "wow-forever-ah-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Private-first (public-ready) WoW Forever Auction House market browser and phone alert rules frontend on Cloudflare Pages + Workers KV.",
+  "scripts": {
+    "dev": "vite",
+    "dev:edge": "npm run build && wrangler pages dev dist",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.functions.json",
+    "test": "vitest run",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}

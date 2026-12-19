@@ -1,3 +1,81 @@
 # wow-forever-ah-web
 
-Private-first (public-ready) WoW Forever Auction House market browser and phone alert rules frontend, deployed on Cloudflare Pages + Workers KV.
+Private-first (public-ready) WoW Forever Auction House market browser and phone alert rules frontend,
+deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
+
+- **Frontend:** Vite + React + TypeScript, a ~50-line History-API router, custom dark CSS. No UI kit, no state library.
+- **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
+  market data is streamed straight from KV as the gzip bytes the collector stored (zero JSON parsing in the Worker).
+- **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
+  (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`).
+
+## Route classes
+
+| Path | Access |
+| --- | --- |
+| `/`, `/item/:id`, `/alerts`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; the client redirects to `/login` when it has no session |
+| `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
+| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie, **unless** `PUBLIC_MARKET=true` |
+| `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always |
+
+Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` line in `functions/_middleware.ts`.
+Unauthenticated API calls get `401` JSON; if `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing every
+gated route answers `503` (auth never silently turns off).
+
+Sessions are `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` cookies (`Secure` on HTTPS) holding
+`<expiry>.<HMAC-SHA256(expiry, AUTH_SECRET)>`; the password is compared through constant-time SHA-256 digests.
+
+## Local development
+
+```sh
+npm ci
+npm run dev            # http://localhost:5173 — mock API + sample data from fixtures/, no Cloudflare account
+```
+
+The mock (`dev/mock-api.ts`) serves `fixtures/*.json` through the same `/api/*` contract (gzipped, cookie login, 401s).
+Password is `dev` (`DEV_AUTH_PASSWORD` to change); `DEV_PUBLIC_MARKET=true` opens the market like `PUBLIC_MARKET`.
+
+To run the real Pages Functions against a local KV (reads `.dev.vars`):
+
+```sh
+cp .dev.vars.example .dev.vars   # set AUTH_PASSWORD / AUTH_SECRET
+npm run dev:edge                           # build + wrangler pages dev → http://localhost:8788
+wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed sample keys (other terminal)
+```
+
+```sh
+npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
+npm test               # vitest: middleware/auth, KV routes, money formatting
+npm run build          # dist/ (what Pages deploys)
+```
+
+## Cloudflare setup
+
+1. Create the KV namespace and put its id in `wrangler.toml` (`[[kv_namespaces]] binding = "AH_KV"`):
+   `wrangler kv namespace create AH_KV`
+2. Create a Pages project connected to this repository: build command `npm run build`, output directory `dist`.
+3. Set the project's environment variables (Settings → Variables, or `wrangler pages secret put NAME`):
+   - `AUTH_PASSWORD` — the sign-in password.
+   - `AUTH_SECRET` — random, at least 16 characters (`openssl rand -hex 32`).
+   - `PUBLIC_MARKET` (optional) — `true` to serve `/api/market/*` without a cookie.
+4. Publish data: the hourly collector (`wowctl ah sync-blizzard --remote-run`) uploads the 19 keys via the
+   KV bulk API; until the first run every market route answers `404 {"error":"not_found"}` and the header pill shows red.
+
+Only a Pages project without a top-level `404.html` serves `index.html` for SPA routes — do not add one.
+
+## Layout
+
+```
+functions/_middleware.ts        auth boundary (route classes above)
+functions/_lib/auth.ts           HMAC session cookie, constant-time password check, JSON helper
+functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
+functions/api/...                auth, market, admin routes
+src/types/ah.ts                  schema_version 1 payload types + catalogItems()
+src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
+src/lib/api.ts                   fetch wrapper (401 → /login), session/ops calls
+src/lib/router.tsx               minimal History-API router
+src/components/OpsPill.tsx       collector freshness pill + details popover
+src/pages/                       Market, ItemDetail, Alerts (Segment 3/4 placeholders), Login
+fixtures/                        sample KV payloads for the local mock
+dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
+```
