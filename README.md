@@ -18,7 +18,8 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie, **unless** `PUBLIC_MARKET=true` |
 | `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always |
 
-Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` line in `functions/_middleware.ts`.
+Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
+`functions/_lib/auth.ts`, applied by `functions/_middleware.ts`).
 Unauthenticated API calls get `401` JSON; if `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing every
 gated route answers `503` (auth never silently turns off).
 
@@ -45,7 +46,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes, money formatting
+npm test               # vitest: middleware/auth, KV routes, money formatting, mock login
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -67,7 +68,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 
 ```
 functions/_middleware.ts        auth boundary (route classes above)
-functions/_lib/auth.ts           HMAC session cookie, constant-time password check, JSON helper
+functions/_lib/auth.ts           HMAC session cookie, constant-time password check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
 functions/api/...                auth, market, admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems()
