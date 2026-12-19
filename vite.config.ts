@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react(), mockApi()],
   build: { target: "es2022" },
   test: {
-    include: ["test/**/*.test.ts", "src/**/*.test.ts"],
+    include: ["test/**/*.test.ts", "src/**/*.test.ts", "dev/**/*.test.ts"],
     environment: "node",
   },
 });

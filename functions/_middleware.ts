@@ -1,4 +1,4 @@
-import { authSecret, json, sessionExpiry, type Env } from "./_lib/auth";
+import { authSecret, isPublicMarket, json, sessionExpiry, type Env } from "./_lib/auth";
 
 /**
  * Route classes — the whole auth boundary of the app.
@@ -8,7 +8,7 @@ import { authSecret, json, sessionExpiry, type Env } from "./_lib/auth";
 export function isPublicPath(path: string, env: Env): boolean {
   if (!path.startsWith("/api/")) return true;
   if (path.startsWith("/api/auth/")) return true;
-  return path.startsWith("/api/market/") && env.PUBLIC_MARKET === "true"; // the public switch
+  return path.startsWith("/api/market/") && isPublicMarket(env); // the public switch
 }
 
 export const onRequest: PagesFunction<Env> = async (ctx) => {

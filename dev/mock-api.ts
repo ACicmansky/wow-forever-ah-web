@@ -69,7 +69,12 @@ export function mockApi(): Plugin {
         const reply = send.bind(null, res);
 
         if (url.pathname === "/api/auth/login" && req.method === "POST") {
-          const { password } = JSON.parse((await readBody(req)) || "{}") as { password?: string };
+          let password: unknown;
+          try {
+            ({ password } = JSON.parse((await readBody(req)) || "{}") as { password?: unknown });
+          } catch {
+            return reply(401, '{"error":"invalid_password"}');
+          }
           return password === PASSWORD
             ? reply(200, '{"ok":true}', { "Set-Cookie": `${COOKIE}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax` })
             : reply(401, '{"error":"invalid_password"}');
