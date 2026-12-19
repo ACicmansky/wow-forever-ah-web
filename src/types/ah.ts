@@ -22,9 +22,10 @@ export interface OpsHouse {
   last_modified_ts: number;
 }
 
-/** The collector's `heartbeat.json` as of the export. */
+/** The collector's `heartbeat.json` as of the export (the cached copy also carries `_asset_updated_at`). */
 export interface OpsHeartbeat {
   format_version: number;
+  _asset_updated_at?: string;
   repo: string;
   tag: string;
   last_run_ts: number;
@@ -79,6 +80,9 @@ export const CATALOG_COLS = [
 
 export type CatalogCol = (typeof CATALOG_COLS)[number];
 
+/** `ah_quant.demand_confidence`: real-sales proof behind the price. */
+export type DemandConfidence = "HIGH" | "MED" | "LOW";
+
 /** One catalog row; the positional `cols` are resolved by `catalogItems()`. */
 export interface CatalogItem {
   item_id: number;
@@ -96,10 +100,10 @@ export interface CatalogItem {
   low30: number;
   median_7d: number | null;
   supply: number;
-  sold_low_day: number;
-  relist_noise: number;
-  dos: number | null;
-  demand_conf: number;
+  sold_low_day: number; // sales per day at the low price (0 when unknown)
+  relist_noise: number | null; // relisted qty / sold-low; null without confident sales
+  dos: number | null; // days of supply; null without confident sales
+  demand_conf: DemandConfidence;
   is_random_suffix: boolean;
 }
 
@@ -133,18 +137,24 @@ export interface ItemShardPayload {
   books: Record<string, [number, number][]>; // "<item_id>" → newest order-book ladder [unit_price, qty]
 }
 
-/** One fired or suppressed alert (`_alert_payload` in `tools/ah_alerts.py`, plus `reason` when suppressed). */
+/** A fired alert — `_alert_payload` in `tools/ah_alerts.py` plus the rule-specific detail keys. */
 export interface AlertCandidate {
   rule: string;
-  key: string;
+  key: string; // "<rule>:<item_id>"
   itemID: number;
   name: string;
-  metric: string;
+  metric: number | string; // the gated value, e.g. profit copper (float) or a text metric
   direction: string;
   line: string;
   bypassQuiet: boolean;
-  reason?: string;
   [detail: string]: unknown;
+}
+
+/** An alert held back by quiet hours, cooldown, or digest spacing. */
+export interface SuppressedCandidate {
+  key: string;
+  reason: string; // "quiet_hours" | "cooldown" | "digest_spacing" | ...
+  line: string;
 }
 
 export interface RejectedCandidate {
@@ -160,7 +170,7 @@ export interface AlertCandidatesPayload {
   config_version: number | null;
   config_source: string;
   firing: AlertCandidate[];
-  suppressed: AlertCandidate[];
+  suppressed: SuppressedCandidate[];
   rejected: RejectedCandidate[];
 }
 
