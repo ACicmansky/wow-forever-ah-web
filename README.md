@@ -5,9 +5,12 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 
 - **Frontend:** Vite + React + TypeScript, a ~50-line History-API router, custom dark CSS. No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
-  market data is streamed straight from KV as the gzip bytes the collector stored (zero JSON parsing in the Worker).
+  market data is streamed straight from KV as the gzip bytes the collector stored (no market-JSON parsing in the
+  Worker; only the validated `config:alerts` write parses JSON).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
   (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`).
+  `config:alerts` is the one writable key: the `/alerts` editor saves it via `POST /api/admin/config`
+  (strict validation → 400, > 64 KiB → 413, stale `expected_version` → 409 conflict).
 
 ## Route classes
 
@@ -46,7 +49,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes, money formatting, mock login
+npm test               # vitest: middleware/auth, KV routes, config write, alert rules, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -70,13 +73,16 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above)
 functions/_lib/auth.ts           HMAC session cookie, constant-time password check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
+functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep (shared by edge, mock, UI, tests)
 functions/api/...                auth, market, admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems()
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
 src/lib/api.ts                   fetch wrapper (401 → /login), session/ops calls
+src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
 src/lib/router.tsx               minimal History-API router
 src/components/OpsPill.tsx       collector freshness pill + details popover
-src/pages/                       Market, ItemDetail, Alerts (Segment 3/4 placeholders), Login
+src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
+src/pages/                       Market, ItemDetail (Segment 3 placeholders), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```
