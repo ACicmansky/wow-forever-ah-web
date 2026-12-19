@@ -1,0 +1,92 @@
+{
+  "version": 3,
+  "updated_at": 1797619590,
+  "enabled": true,
+  "quiet_hours": {
+    "enabled": true,
+    "timezone": "Europe/Prague",
+    "start": "04:00",
+    "end": "09:00",
+    "watchlist_bypass_quiet": false
+  },
+  "cooldown_hours": 12,
+  "retrigger_improve_pct": 25,
+  "min_digest_interval_minutes": 30,
+  "max_alerts_per_digest": 5,
+  "keep_items": [
+    {
+      "item_id": 6367,
+      "name": "Big Iron Fishing Pole"
+    }
+  ],
+  "thresholds": {
+    "watchlist": [
+      {
+        "item_id": 12359,
+        "name": "Thorium Bar",
+        "max_unit_copper": 1900,
+        "min_depth": 100,
+        "enabled": true
+      },
+      {
+        "item_id": 11186,
+        "name": "Red Power Crystal",
+        "max_unit_copper": 750,
+        "min_depth": 40,
+        "enabled": true
+      },
+      {
+        "item_id": 15872,
+        "name": "Arcanite Skeleton Key",
+        "max_unit_copper": 105000,
+        "min_depth": 2,
+        "enabled": true
+      },
+      {
+        "item_id": 273113,
+        "name": "Blueprint: Master Forge",
+        "max_unit_copper": 160000,
+        "min_depth": 1,
+        "enabled": true
+      }
+    ],
+    "big_ticket": {
+      "enabled": true,
+      "min_profit_copper": 50000,
+      "min_roi_pct": 30,
+      "exclude_gear": true,
+      "max_days_of_supply": 5,
+      "max_cheap_qty": 3,
+      "max_bankroll_share": 0.25,
+      "gear_max_bankroll_share": 0.15,
+      "gear_deflation_pct": 5,
+      "max_cost_copper": null,
+      "min_sold_low": 10,
+      "min_sold_bars": 10,
+      "min_confidence_ratio": 0.3,
+      "max_relist_noise": 6.5
+    },
+    "raid_herb_cycle": {
+      "enabled": true,
+      "cooldown_hours": 12,
+      "allow_retrigger": false
+    },
+    "micro_reset": {
+      "enabled": false,
+      "cooldown_hours": 1
+    },
+    "commodity_dip": {
+      "enabled": false,
+      "min_dip_pct": 20,
+      "min_sold_per_day": 100,
+      "max_absorption_hours": 1,
+      "max_day_drift_pct": 10,
+      "min_net_roi_pct": 15,
+      "min_depth_units": 20,
+      "max_bait_ratio": 0.75,
+      "max_vs_7d_median_ratio": 1,
+      "min_7d_bars": 24,
+      "max_trade_units": 100
+    }
+  }
+}
