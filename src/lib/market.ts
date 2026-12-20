@@ -124,7 +124,7 @@ export function fetchItemShard(itemId: number): Promise<ItemShardPayload> {
   return pending;
 }
 
-/** Clears cached catalog and shard promises (used by tests or manual refresh). */
+/** Clears cached catalog and shard promises (used by tests). */
 export function clearMarketCache(): void {
   catalogPromise = null;
   shardPromises.clear();

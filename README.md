@@ -49,7 +49,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes, config write, alert rules, money, mock API
+npm test               # vitest: middleware/auth, KV routes, config write, alert rules, market, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -78,11 +78,13 @@ functions/api/...                auth, market, admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems()
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
 src/lib/api.ts                   fetch wrapper (401 → /login), session/ops calls
+src/lib/market.ts                cached catalog/shard fetches, shardForItem, filtering/sorting, vendor floor, order-book analysis
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
 src/lib/router.tsx               minimal History-API router
 src/components/OpsPill.tsx       collector freshness pill + details popover
+src/components/market/           PriceHistoryChart, OrderBookLadder
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
-src/pages/                       Market, ItemDetail (Segment 3 placeholders), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
+src/pages/                       Market, ItemDetail (Segment 3: catalog browser, 7d chart, vendor floor, order book), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```
