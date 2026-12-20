@@ -107,7 +107,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
-functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. dry-run and updated_by stamping (shared by edge, mock, UI, tests)
+functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market, admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems()
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"

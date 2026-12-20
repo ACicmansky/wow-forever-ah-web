@@ -195,7 +195,7 @@ export type RuleSet = Record<string, boolean | number | null>;
 
 /**
  * KV key `config:alerts`: the shareable subset of `tools/cloud_alerts_config.json` (never `ntfy`,
- * `windows_toast`, `webhook_url`, `sell_exit`, `craft_spike`) plus `version` + `updated_at`.
+ * `windows_toast`, `webhook_url`, `sell_exit`, `craft_spike`) plus `version` + `updated_at` + `updated_by`.
  * Validated by `validate_shared_alert_rules` on the Python side.
  */
 export interface SharedAlertConfig {
