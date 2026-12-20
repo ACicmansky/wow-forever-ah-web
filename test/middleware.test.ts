@@ -171,7 +171,25 @@ test("SPA routes, static assets, and the auth endpoints are always public", () =
   for (const path of ["/", "/login", "/item/12359", "/alerts", "/assets/app.js", "/favicon.svg", "/api/auth/login", "/api/auth/logout", "/api/auth/session"]) {
     expect(isPublicPath(path, env), path).toBe(true);
   }
-  for (const path of ["/api/market/ops", "/api/market/items/3", "/api/admin/config", "/api/unknown"]) {
+  for (const path of ["/api/market/ops", "/api/market/items/3", "/api/admin/config", "/API/ADMIN/CONFIG", "/api/unknown"]) {
     expect(isPublicPath(path, env), path).toBe(false);
   }
+});
+
+test("mixed-case paths are gated like the router dispatches them: no credential is 401, a read token still cannot write", async () => {
+  const env = botEnv();
+  const readOnWrite = await onRequest(ctx(env, { method: "POST", url: `${ORIGIN}/api/Admin/Config`, body: "{}", headers: bearer(READ_TOKEN) }));
+  expect(readOnWrite.status).toBe(403);
+  expect(await readOnWrite.json()).toEqual({ error: "insufficient_scope" });
+  for (const url of [`${ORIGIN}/API/ADMIN/CONFIG`, `${ORIGIN}/api/Market/Ops`]) {
+    const res = await onRequest(ctx(env, { url }));
+    expect(res.status, url).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthorized" });
+  }
+  const anonymousWrite = await onRequest(ctx(env, { url: `${ORIGIN}/API/Admin/Config`, body: "{}" }));
+  expect(anonymousWrite.status).toBe(401);
+  const writeToken = await onRequest(ctx(env, { method: "POST", url: `${ORIGIN}/api/Admin/Config`, body: "{}", headers: bearer(WRITE_TOKEN) }));
+  expect(await writeToken.text()).toBe("next");
+  const cookie = await onRequest(ctx(env, { url: `${ORIGIN}/API/ADMIN/CONFIG`, cookie: await signIn(env) }));
+  expect(await cookie.text()).toBe("next");
 });

@@ -7,7 +7,8 @@ import { authSecret, botAuthConfigured, botScope, isPublicMarket, json, sessionE
  * Gated routes take the session cookie, or a Bearer read token (reads only), or a Bearer write token.
  * The header is never consulted on `/api/auth/*` because those paths are public, not gated.
  */
-export function isPublicPath(path: string, env: Env): boolean {
+export function isPublicPath(rawPath: string, env: Env): boolean {
+  const path = rawPath.toLowerCase();
   if (!path.startsWith("/api/")) return true;
   if (path.startsWith("/api/auth/")) return true;
   return path.startsWith("/api/market/") && isPublicMarket(env); // the public switch
@@ -15,7 +16,7 @@ export function isPublicPath(path: string, env: Env): boolean {
 
 export const onRequest: PagesFunction<Env> = async (ctx) => {
   const { request, env, next } = ctx;
-  const path = new URL(request.url).pathname;
+  const path = new URL(request.url).pathname.toLowerCase();
   if (isPublicPath(path, env)) return next();
   // Fail closed only when no auth at all could ever pass; otherwise a bad credential is a plain 401.
   if (!authSecret(env) && !botAuthConfigured(env)) return json({ error: "auth_not_configured" }, 503);
