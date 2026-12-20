@@ -195,12 +195,13 @@ export type RuleSet = Record<string, boolean | number | null>;
 
 /**
  * KV key `config:alerts`: the shareable subset of `tools/cloud_alerts_config.json` (never `ntfy`,
- * `windows_toast`, `webhook_url`, `sell_exit`, `craft_spike`) plus `version` + `updated_at`.
+ * `windows_toast`, `webhook_url`, `sell_exit`, `craft_spike`) plus `version` + `updated_at` + `updated_by`.
  * Validated by `validate_shared_alert_rules` on the Python side.
  */
 export interface SharedAlertConfig {
   version: number; // integer; optimistic lock for web edits
   updated_at?: number; // epoch seconds
+  updated_by?: string; // who saved this version: "web" or the bot envelope's `actor`
   enabled?: boolean;
   quiet_hours?: QuietHours;
   cooldown_hours?: number;

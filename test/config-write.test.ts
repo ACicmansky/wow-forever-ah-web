@@ -12,6 +12,9 @@ import type { SharedAlertConfig } from "../src/types/ah";
 import { ctx, PASSWORD, SECRET, ORIGIN } from "./ctx";
 
 const CONFIG_URL = `${ORIGIN}/api/admin/config`;
+const DRY_RUN_URL = `${CONFIG_URL}?dry_run=1`;
+const WRITE_TOKEN = "write-token-0123456789abcdef0123456789abcdef";
+const bearer = { Authorization: `Bearer ${WRITE_TOKEN}` };
 
 function writableEnv(initial: Record<string, string> = {}, overrides: Partial<Env> = {}) {
   const store = new Map<string, string>(Object.entries(initial));
@@ -87,8 +90,8 @@ function validConfig(overrides: Partial<SharedAlertConfig> = {}): SharedAlertCon
   };
 }
 
-function sendPost(env: Env, body: string, headers: Record<string, string> = {}) {
-  return postConfig(ctx(env, { method: "POST", url: CONFIG_URL, body, headers }));
+function sendPost(env: Env, body: string, headers: Record<string, string> = {}, url = CONFIG_URL) {
+  return postConfig(ctx(env, { method: "POST", url, body, headers }));
 }
 
 describe("POST /api/admin/config — forbidden secrets & unknown keys", () => {
@@ -333,5 +336,97 @@ describe("POST /api/admin/config — optimistic locking, persistence, and auth g
       ctx(env, { method: "POST", url: CONFIG_URL, body: JSON.stringify({ expected_version: 0, config: validConfig() }) }),
     );
     expect(res.status).toBe(401);
+  });
+});
+
+describe("POST /api/admin/config — ?dry_run=1 preview and updated_by provenance", () => {
+  const seeded = () => {
+    const raw = JSON.stringify(validConfig({ version: 3, updated_at: 1700000000 }));
+    return { ...writableEnv({ "config:alerts": raw }), raw };
+  };
+
+  test("?dry_run=1 returns the stamped would_save and never writes KV; a stale version is still 409", async () => {
+    const { env, store, raw } = seeded();
+    const res = await sendPost(env, JSON.stringify({ expected_version: 3, config: validConfig({ cooldown_hours: 6 }) }), bearer, DRY_RUN_URL);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({
+      dry_run: true,
+      would_save: { version: 4, cooldown_hours: 6, updated_by: "web" },
+    });
+    expect(store.get("config:alerts")).toBe(raw);
+
+    const stale = await sendPost(env, JSON.stringify({ expected_version: 2, config: validConfig() }), bearer, DRY_RUN_URL);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: "version_conflict", current_version: 3 });
+    // The preview bumped nothing: the same expected_version still saves for real.
+    expect((await sendPost(env, JSON.stringify({ expected_version: 3, config: validConfig({ cooldown_hours: 6 }) }), bearer)).status).toBe(200);
+    expect(store.has("config:alerts")).toBe(true);
+    expect(JSON.parse(store.get("config:alerts")!)).toMatchObject({ version: 4, cooldown_hours: 6 });
+  });
+
+  test("?dry_run with any value other than exactly \"1\" is 400 invalid_dry_run and never writes KV", async () => {
+    const { env, store, raw } = seeded();
+    const body = JSON.stringify({ expected_version: 3, config: validConfig({ cooldown_hours: 6 }) });
+    for (const query of ["?dry_run=true", "?dry_run=0", "?dry_run=yes", "?dry_run=01", "?dry_run="]) {
+      const res = await sendPost(env, body, {}, `${CONFIG_URL}${query}`);
+      expect(res.status, query).toBe(400);
+      expect(await res.json(), query).toEqual({ error: "invalid_dry_run" });
+      expect(store.get("config:alerts"), query).toBe(raw);
+    }
+    // No dry_run parameter at all stays a normal save.
+    expect((await sendPost(env, body)).status).toBe(200);
+    expect(JSON.parse(store.get("config:alerts")!)).toMatchObject({ version: 4, cooldown_hours: 6 });
+  });
+
+  test("actor stamps updated_by; a save without actor (the browser) is stamped \"web\"", async () => {
+    const { env, store } = seeded();
+    const res = await sendPost(env, JSON.stringify({ expected_version: 3, actor: "crewmate-1", config: validConfig() }), bearer);
+    const saved = (await res.json()) as SharedAlertConfig;
+    expect(saved).toMatchObject({ version: 4, updated_by: "crewmate-1" });
+    expect(JSON.parse(store.get("config:alerts")!)).toEqual(saved);
+
+    // A client-supplied config.updated_by round-trips through validation but is always overwritten.
+    const browser = await sendPost(env, JSON.stringify({ expected_version: 4, config: validConfig({ updated_by: "spoof" }) }));
+    expect(((await browser.json()) as SharedAlertConfig).updated_by).toBe("web");
+  });
+
+  test("an invalid actor is 400 and never writes KV; exactly 64 chars of the allowed alphabet pass", async () => {
+    const { env, store } = writableEnv();
+    for (const actor of ["", "x".repeat(65), "has space", "sl/ash", "ünïcode", 42, null]) {
+      const res = await sendPost(env, JSON.stringify({ expected_version: 0, actor, config: validConfig() }));
+      expect(res.status, JSON.stringify(actor)).toBe(400);
+      const body = (await res.json()) as { error: string; errors: { path: string; message: string }[] };
+      expect(body.error).toBe("validation_failed");
+      expect(body.errors.some((e) => e.path === "actor"), JSON.stringify(actor)).toBe(true);
+    }
+    expect(store.size).toBe(0);
+
+    const maxActor = "crew.mate_1@host:rc-2".padEnd(64, "x");
+    const res = await sendPost(env, JSON.stringify({ expected_version: 0, actor: maxActor, config: validConfig() }));
+    expect(((await res.json()) as SharedAlertConfig).updated_by).toBe(maxActor);
+  });
+
+  test("updated_by is an optional trimmed string of at most 64 chars", () => {
+    expect(validateSharedAlertConfig({ version: 1 })).toEqual({ ok: true, value: { version: 1 } });
+    expect(validateSharedAlertConfig({ updated_by: "  crewmate-1  " })).toEqual({ ok: true, value: { version: 0, updated_by: "crewmate-1" } });
+    for (const bad of ["", "   ", "x".repeat(65), 42, null]) {
+      expect(validateSharedAlertConfig({ updated_by: bad }).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  test("forbidden keys are still 400 under a write bearer token: the gate opens, the validator does not", async () => {
+    const { env, store } = writableEnv({}, { BOT_TOKEN_WRITE: WRITE_TOKEN });
+    const context = ctx(env, {
+      method: "POST",
+      url: CONFIG_URL,
+      body: JSON.stringify({ expected_version: 0, config: { ...validConfig(), ntfy: { topic: "secret" } } }),
+      headers: bearer,
+    });
+    expect(await (await middleware(context)).text()).toBe("next");
+    const res = await postConfig(context);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "validation_failed" });
+    expect(store.size).toBe(0);
   });
 });

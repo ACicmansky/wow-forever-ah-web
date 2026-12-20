@@ -1,7 +1,7 @@
 /**
- * Shared helpers for the Pages Functions: env shape, JSON responses, and the single-user
- * HMAC-SHA256 cookie session. Nothing here parses market payloads (keep the Worker under the
- * 10 ms free-tier CPU cap).
+ * Shared helpers for the Pages Functions: env shape, JSON responses, the single-user HMAC-SHA256
+ * cookie session, and the scoped Bearer tokens for bot/CLI clients. Nothing here parses market
+ * payloads (keep the Worker under the 10 ms free-tier CPU cap).
  */
 
 export interface Env {
@@ -9,11 +9,37 @@ export interface Env {
   AUTH_PASSWORD?: string;
   AUTH_SECRET?: string;
   PUBLIC_MARKET?: string;
+  BOT_TOKEN_READ?: string;
+  BOT_TOKEN_WRITE?: string;
 }
 
 export const SESSION_COOKIE = "ah_session";
 export const SESSION_MAX_AGE = 30 * 86400; // seconds
 const MIN_SECRET_LEN = 16;
+/** A configured bot token shorter than this is a placeholder and never matches. */
+const MIN_BOT_TOKEN_LEN = 32;
+const MAX_BOT_TOKEN_LEN = 256;
+const BEARER = /^Bearer +(\S+)$/i;
+
+export type BotScope = "read" | "write";
+
+const usableBotToken = (token: string | undefined): token is string => !!token && token.length >= MIN_BOT_TOKEN_LEN;
+
+/** Whether any bot token that could ever match is configured — tells the middleware a 401 apart from a 503. */
+export const botAuthConfigured = (env: Env): boolean =>
+  usableBotToken(env.BOT_TOKEN_WRITE) || usableBotToken(env.BOT_TOKEN_READ);
+
+/**
+ * Scope of the request's `Authorization: Bearer <token>`, or null when the header is missing or
+ * malformed, the token is longer than 256 chars, or it matches no configured (≥32 char) token.
+ */
+export async function botScope(env: Env, request: Request): Promise<BotScope | null> {
+  const token = BEARER.exec(request.headers.get("Authorization") ?? "")?.[1];
+  if (!token || token.length > MAX_BOT_TOKEN_LEN) return null;
+  if (usableBotToken(env.BOT_TOKEN_WRITE) && (await passwordMatches(env.BOT_TOKEN_WRITE, token))) return "write";
+  if (usableBotToken(env.BOT_TOKEN_READ) && (await passwordMatches(env.BOT_TOKEN_READ, token))) return "read";
+  return null;
+}
 
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -51,7 +77,7 @@ async function sha256Hex(text: string): Promise<string> {
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Both passwords are hashed first so the comparison never depends on where they differ. */
+/** Both strings are hashed first so the comparison never depends on where they differ (also hides token length). */
 export async function passwordMatches(expected: string, given: string): Promise<boolean> {
   return timingSafeEqual(await sha256Hex(expected), await sha256Hex(given));
 }
