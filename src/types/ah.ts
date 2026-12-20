@@ -201,6 +201,7 @@ export type RuleSet = Record<string, boolean | number | null>;
 export interface SharedAlertConfig {
   version: number; // integer; optimistic lock for web edits
   updated_at?: number; // epoch seconds
+  updated_by?: string; // who saved this version: "web" or the bot envelope's `actor`
   enabled?: boolean;
   quiet_hours?: QuietHours;
   cooldown_hours?: number;

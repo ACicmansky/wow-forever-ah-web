@@ -43,9 +43,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
 };
 
 /**
- * Optimistically locked config write: expects `{ expected_version: number, config: SharedAlertConfig }`.
+ * Optimistically locked config write: expects `{ expected_version: number, config: SharedAlertConfig, actor?: string }`.
  * Rejects oversized bodies (413), invalid JSON / forbidden secret keys / schema violations (400),
  * and stale versions (409 with `{ error: "version_conflict", current_version, current_config }`).
+ * `?dry_run=1` runs the same checks and answers `{ dry_run: true, would_save }` without writing KV.
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const rawBody = await readBoundedText(request, MAX_CONFIG_BYTES);
@@ -55,9 +56,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!parsed.ok) return json(parsed.body, parsed.status);
 
   const currentRaw = await env.AH_KV.get(CONFIG_KEY);
-  const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentRaw);
+  const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentRaw, undefined, parsed.actor);
   if (!prepared.ok) return json(prepared.body, prepared.status);
 
+  if (new URL(request.url).searchParams.get("dry_run") === "1") return json({ dry_run: true, would_save: prepared.nextConfig });
   await env.AH_KV.put(CONFIG_KEY, prepared.serialized);
   return json(prepared.nextConfig, 200);
 };

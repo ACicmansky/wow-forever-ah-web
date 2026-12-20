@@ -9,6 +9,7 @@ import type { QuietHours, RuleSet, SharedAlertConfig, WatchlistEntry } from "../
 export const MAX_CONFIG_BYTES = 64 * 1024;
 export const MAX_LIST_ENTRIES = 200;
 export const MAX_NAME_LEN = 200;
+export const MAX_ACTOR_LEN = 64; // `updated_by` / envelope `actor`
 export const MAX_RULE_NUMERIC = 1_000_000_000;
 export const MAX_WATCHLIST_COPPER = 10_000_000_000;
 
@@ -25,13 +26,15 @@ const TOP_LEVEL_KEYS = new Set([
   "max_alerts_per_digest",
   "keep_items",
   "thresholds",
+  "updated_by",
 ]);
 
 const QUIET_HOURS_KEYS = new Set(["enabled", "timezone", "start", "end", "watchlist_bypass_quiet"]);
 const KEEP_ITEM_KEYS = new Set(["item_id", "name"]);
 const WATCHLIST_KEYS = new Set(["item_id", "name", "max_unit_copper", "min_depth", "enabled"]);
 const THRESHOLD_SECTIONS = new Set(["watchlist", "big_ticket", "raid_herb_cycle", "micro_reset", "commodity_dip"]);
-const ENVELOPE_KEYS = new Set(["expected_version", "config"]);
+const ENVELOPE_KEYS = new Set(["expected_version", "config", "actor"]);
+const ACTOR = /^[A-Za-z0-9_.:@-]{1,64}$/;
 
 const HH_MM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
@@ -205,6 +208,15 @@ export function validateSharedAlertConfig(input: unknown, prefix = ""): Validati
       errors.push({ path: joinPath(prefix, "updated_at"), message: "must be a non-negative epoch timestamp" });
     } else {
       out.updated_at = input.updated_at;
+    }
+  }
+
+  if (input.updated_by !== undefined) {
+    const who = typeof input.updated_by === "string" ? input.updated_by.trim() : "";
+    if (who.length < 1 || who.length > MAX_ACTOR_LEN) {
+      errors.push({ path: joinPath(prefix, "updated_by"), message: `must be a non-empty string of at most ${MAX_ACTOR_LEN} chars` });
+    } else {
+      out.updated_by = who;
     }
   }
 
@@ -441,12 +453,12 @@ export interface ConfigWriteEnvelope {
 }
 
 export type ParseWriteResult =
-  | { ok: true; expectedVersion: number; config: SharedAlertConfig }
+  | { ok: true; expectedVersion: number; config: SharedAlertConfig; actor: string | undefined }
   | { ok: false; status: 400; body: { error: string; message?: string; errors?: ValidationError[] } };
 
 /**
  * Parses and validates the `POST /api/admin/config` JSON envelope:
- * `{ expected_version: number, config: SharedAlertConfig }`.
+ * `{ expected_version: number, config: SharedAlertConfig, actor?: string }`.
  */
 export function parseConfigWriteBody(rawBody: string): ParseWriteResult {
   let parsed: unknown;
@@ -476,6 +488,10 @@ export function parseConfigWriteBody(rawBody: string): ParseWriteResult {
   if (!versionOk) {
     errors.push({ path: "expected_version", message: "must be a non-negative integer" });
   }
+  const actorOk = parsed.actor === undefined || (typeof parsed.actor === "string" && ACTOR.test(parsed.actor));
+  if (!actorOk) {
+    errors.push({ path: "actor", message: `must be a string matching ${ACTOR}` });
+  }
 
   const configResult = validateSharedAlertConfig(parsed.config, "config");
   if (!configResult.ok) errors.push(...configResult.errors);
@@ -484,7 +500,7 @@ export function parseConfigWriteBody(rawBody: string): ParseWriteResult {
     return { ok: false, status: 400, body: { error: "validation_failed", errors } };
   }
 
-  return { ok: true, expectedVersion: parsed.expected_version as number, config: configResult.value };
+  return { ok: true, expectedVersion: parsed.expected_version as number, config: configResult.value, actor: parsed.actor as string | undefined };
 }
 
 export type PrepareSaveResult =
@@ -495,12 +511,13 @@ export type PrepareSaveResult =
       body: { error: "version_conflict"; current_version: number; current_config: SharedAlertConfig | null };
     };
 
-/** Enforces optimistic locking against current KV state and stamps the next version + updated_at. */
+/** Enforces optimistic locking against current KV state and stamps the next version, updated_at and updated_by (`actor`, or "web" for browser saves). */
 export function prepareConfigSave(
   expectedVersion: number,
   config: SharedAlertConfig,
   currentRaw: string | null,
   nowSec: number = Math.floor(Date.now() / 1000),
+  actor?: string,
 ): PrepareSaveResult {
   let currentVersion = 0;
   let currentConfig: SharedAlertConfig | null = null;
@@ -528,6 +545,7 @@ export function prepareConfigSave(
     ...config,
     version: currentVersion + 1,
     updated_at: Math.floor(nowSec),
+    updated_by: actor ?? "web",
   };
   return { ok: true, nextConfig, serialized: JSON.stringify(nextConfig) };
 }

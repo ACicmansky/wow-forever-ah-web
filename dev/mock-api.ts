@@ -2,6 +2,7 @@
  * Local-dev stand-in for the Pages Functions (no Cloudflare account, no wrangler): `npm run dev` serves
  * `fixtures/*.json` through the same `/api/*` contract — gzipped pass-through, cookie login, 401s.
  * Password: DEV_AUTH_PASSWORD (default "dev"). DEV_PUBLIC_MARKET=true opens the market like PUBLIC_MARKET.
+ * Bearers: DEV_BOT_TOKEN_READ / DEV_BOT_TOKEN_WRITE, same scopes and ≥32-char rule as the real Functions.
  */
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -17,6 +18,8 @@ const FIXTURES = new URL("../fixtures/", import.meta.url);
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
 const PUBLIC = process.env.DEV_PUBLIC_MARKET === "true";
 const COOKIE = "ah_session=dev";
+const TOKEN_READ = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
+const TOKEN_WRITE = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";
 /** route tail (`items:3`, `alert-candidates`) → fixture file name; colons are not file-name safe. */
 const FIXTURE_OF: Record<string, string> = { ops: "ops", catalog: "catalog", "alert-candidates": "alert-candidates" };
 for (let shard = 0; shard < 16; shard++) FIXTURE_OF[`items:${shard}`] = `items-${shard}`;
@@ -66,6 +69,16 @@ function freshOps(json: string): string {
   return JSON.stringify(ops);
 }
 
+/** Mirrors `botScope` in functions/_lib/auth.ts (not shared: that file needs workers-types). */
+function botScope(req: Req): "read" | "write" | null {
+  const token = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+  if (!token || token.length > 256) return null;
+  const usable = (configured: string) => configured.length >= 32;
+  if (usable(TOKEN_WRITE) && token === TOKEN_WRITE) return "write";
+  if (usable(TOKEN_READ) && token === TOKEN_READ) return "read";
+  return null;
+}
+
 export function mockApi(): Plugin {
   return {
     name: "mock-ah-api",
@@ -78,6 +91,7 @@ export function mockApi(): Plugin {
         const url = new URL(req.url ?? "/", "http://localhost");
         if (!url.pathname.startsWith("/api/")) return next();
         const signedIn = (req.headers.cookie ?? "").split(";").some((part) => part.trim() === COOKIE);
+        const scope = botScope(req);
         const market = url.pathname.startsWith("/api/market/");
         const admin = url.pathname.startsWith("/api/admin/");
         const reply = send.bind(null, res);
@@ -99,7 +113,11 @@ export function mockApi(): Plugin {
         if (url.pathname === "/api/auth/session") {
           return reply(200, JSON.stringify({ authenticated: signedIn, publicMarket: PUBLIC }));
         }
-        if ((market && !PUBLIC && !signedIn) || (admin && !signedIn)) return reply(401, '{"error":"unauthorized"}');
+        const gated = (market && !PUBLIC) || admin;
+        const mutating = admin && req.method !== "GET" && req.method !== "HEAD";
+        const allowed = signedIn || scope === "write" || (scope === "read" && !mutating);
+        if (gated && !allowed && scope === "read") return reply(403, '{"error":"insufficient_scope"}');
+        if (gated && !allowed) return reply(401, '{"error":"unauthorized"}');
 
         if (url.pathname === "/api/admin/config") {
           if (req.method === "POST") {
@@ -113,8 +131,9 @@ export function mockApi(): Plugin {
             }
             const parsed = parseConfigWriteBody(rawBody);
             if (!parsed.ok) return reply(parsed.status, JSON.stringify(parsed.body));
-            const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentConfig());
+            const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentConfig(), undefined, parsed.actor);
             if (!prepared.ok) return reply(prepared.status, JSON.stringify(prepared.body));
+            if (url.searchParams.get("dry_run") === "1") return reply(200, JSON.stringify({ dry_run: true, would_save: prepared.nextConfig }));
             savedConfig = prepared.serialized;
             return reply(200, prepared.serialized);
           }

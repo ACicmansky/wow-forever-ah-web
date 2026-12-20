@@ -129,3 +129,47 @@ test("mock /api/admin/config: enforces auth, validation, 413 cap, 409 lock, and 
   expect(staleRes.status).toBe(409);
   expect(JSON.parse(staleRes.body)).toMatchObject({ error: "version_conflict", current_version: 4 });
 });
+
+test("mock bearers mirror the Functions: read opens GETs, write opens POST, read on POST is 403, unknown is 401", async () => {
+  const handler = mockMiddleware();
+  const READ = { authorization: "Bearer dev-bot-read-token-000000000000000" };
+  const WRITE = { authorization: "Bearer dev-bot-write-token-000000000000000" };
+  for (const headers of [READ, WRITE]) {
+    expect((await request(handler, "GET", "/api/admin/config", "", headers)).status).toBe(200);
+    expect((await request(handler, "GET", "/api/market/ops", "", headers)).status).toBe(200);
+  }
+  const badHeaders: Record<string, string>[] = [
+    {},
+    { authorization: "Bearer nope" },
+    { authorization: `${WRITE.authorization} extra` },
+    { authorization: `Bearer ${"x".repeat(32)}` },
+  ];
+  for (const headers of badHeaders) {
+    expect((await request(handler, "GET", "/api/admin/config", "", headers)).status, JSON.stringify(headers)).toBe(401);
+  }
+  const forbidden = await request(handler, "POST", "/api/admin/config", "{}", READ);
+  expect(forbidden.status).toBe(403);
+  expect(JSON.parse(forbidden.body)).toEqual({ error: "insufficient_scope" });
+
+  // ?dry_run=1 previews the stamped document without persisting it.
+  const envelope = JSON.stringify({ expected_version: 3, actor: "mock-bot", config: { enabled: true } });
+  const dry = await request(handler, "POST", "/api/admin/config?dry_run=1", envelope, WRITE);
+  expect(dry.status).toBe(200);
+  expect(JSON.parse(dry.body)).toMatchObject({ dry_run: true, would_save: { version: 4, updated_by: "mock-bot" } });
+  expect(JSON.parse((await request(handler, "GET", "/api/admin/config", "", READ)).body)).toMatchObject({ version: 3 });
+
+  const saved = await request(handler, "POST", "/api/admin/config", envelope, WRITE);
+  expect(saved.status).toBe(200);
+  expect(JSON.parse(saved.body)).toMatchObject({ version: 4, updated_by: "mock-bot" });
+  expect(JSON.parse((await request(handler, "GET", "/api/admin/config", "", { cookie: "ah_session=dev" })).body)).toMatchObject({ version: 4, updated_by: "mock-bot" });
+
+  // A cookie save (no actor) is stamped "web", exactly like the real handler.
+  const browser = await request(
+    handler,
+    "POST",
+    "/api/admin/config",
+    JSON.stringify({ expected_version: 4, config: { enabled: false } }),
+    { cookie: "ah_session=dev" },
+  );
+  expect(JSON.parse(browser.body)).toMatchObject({ version: 5, updated_by: "web" });
+});
