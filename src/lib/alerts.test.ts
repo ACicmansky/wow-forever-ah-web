@@ -5,13 +5,13 @@ import {
   diffConfigs,
   evaluateWatchlistTarget,
   isStaleCap,
-  itemShard,
   parseGateTag,
   parseKeyItemId,
   searchCatalog,
   suggestedCapCopper,
   suggestedMinDepth,
 } from "./alerts";
+import { shardForItem } from "./market";
 import type { CatalogItem } from "../types/ah";
 
 function sampleItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
@@ -97,7 +97,7 @@ describe("watchlist live ladder depth and cap evaluation", () => {
     expect(isStaleCap(100000, 0)).toBe(false);
   });
 
-  test("suggestedCapCopper stays below both low30 and median_7d; suggestedMinDepth and itemShard work", () => {
+  test("suggestedCapCopper stays below both low30 and median_7d; suggestedMinDepth and shardForItem work", () => {
     const keyItem = sampleItem({ low30: 149799, median_7d: 115548.5 });
     const cap = suggestedCapCopper(keyItem);
     expect(cap).toBe(Math.floor(115548.5 * 0.85));
@@ -108,8 +108,8 @@ describe("watchlist live ladder depth and cap evaluation", () => {
 
     expect(suggestedMinDepth({ is_stackable: 1 })).toBe(20);
     expect(suggestedMinDepth({ is_stackable: 0 })).toBe(1);
-    expect(itemShard(15872)).toBe(0);
-    expect(itemShard(12359)).toBe(7);
+    expect(shardForItem(15872)).toBe(0);
+    expect(shardForItem(12359)).toBe(7);
   });
 });
 

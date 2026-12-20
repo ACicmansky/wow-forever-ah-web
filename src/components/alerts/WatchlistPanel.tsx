@@ -4,11 +4,11 @@ import { MAX_LIST_ENTRIES, MAX_WATCHLIST_COPPER } from "../../../functions/_lib/
 import {
   evaluateWatchlistTarget,
   isStaleCap,
-  itemShard,
   searchCatalog,
   suggestedCapCopper,
   suggestedMinDepth,
 } from "../../lib/alerts";
+import { shardForItem } from "../../lib/market";
 import { formatMoney, parseMoney } from "../../lib/money";
 import { Link } from "../../lib/router";
 import type { CatalogItem, ItemShardPayload, WatchlistEntry } from "../../types/ah";
@@ -410,7 +410,7 @@ export function WatchlistPanel({
               <tbody>
                 {watchlist.map((entry) => {
                   const cat = catalogById.get(entry.item_id);
-                  const shard = shards.get(itemShard(entry.item_id));
+                  const shard = shards.get(shardForItem(entry.item_id));
                   const book = shard?.books[String(entry.item_id)];
                   const evalResult = evaluateWatchlistTarget(entry, cat, book);
                   const capRaw = rawCaps[entry.item_id] ?? formatMoney(entry.max_unit_copper);
@@ -511,7 +511,7 @@ export function WatchlistPanel({
                             {evalResult.depthAtCap.toLocaleString()}{" "}
                             <span className="muted">/ {entry.min_depth.toLocaleString()}</span>
                           </span>
-                        ) : shardsLoading && !shards.has(itemShard(entry.item_id)) ? (
+                        ) : shardsLoading && !shards.has(shardForItem(entry.item_id)) ? (
                           <span className="muted">loading…</span>
                         ) : (
                           <span className="muted">—</span>

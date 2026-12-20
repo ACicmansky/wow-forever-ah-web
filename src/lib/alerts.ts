@@ -7,8 +7,6 @@ import { formatMoney } from "./money";
 import type {
   AlertCandidatesPayload,
   CatalogItem,
-  CatalogPayload,
-  ItemShardPayload,
   QuietHours,
   RuleSet,
   SharedAlertConfig,
@@ -167,8 +165,6 @@ async function fetchOrNull<T>(path: string): Promise<T | null> {
 
 export const fetchAlertConfig = () => fetchOrNull<SharedAlertConfig>("/api/admin/config");
 export const fetchAlertCandidates = () => fetchOrNull<AlertCandidatesPayload>("/api/admin/alert-candidates");
-export const fetchCatalog = () => fetchOrNull<CatalogPayload>("/api/market/catalog");
-export const fetchItemShard = (shard: number) => fetchOrNull<ItemShardPayload>(`/api/market/items/${shard}`);
 
 export type SaveConfigResult =
   | { ok: true; config: SharedAlertConfig }
@@ -197,11 +193,6 @@ export async function saveAlertConfig(expectedVersion: number, config: SharedAle
     }
   }
   throw new ApiError(res.status, text);
-}
-
-/** Shard index matching `tools/ah_web_export.py` (`item_id % 16`). */
-export function itemShard(itemId: number): number {
-  return ((itemId % 16) + 16) % 16;
 }
 
 /** Total units currently listed at `unit_price <= maxUnitCopper` from the newest order-book ladder. */
