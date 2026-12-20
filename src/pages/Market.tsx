@@ -357,7 +357,9 @@ export function Market() {
                         >
                           {item.min_price > 0 ? formatMoney(item.min_price) : "—"}
                         </td>
-                        <td className="mkt-num">{item.median_7d !== null ? formatMoney(item.median_7d) : "—"}</td>
+                        <td className="mkt-num">
+                          {item.median_7d !== null && item.median_7d > 0 ? formatMoney(item.median_7d) : "—"}
+                        </td>
                         <td className="mkt-num">
                           {pct !== null ? (
                             <span className={deltaClass(pct)}>{formatDeltaPct(pct)}</span>

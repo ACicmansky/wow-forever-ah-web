@@ -262,7 +262,7 @@ describe("filterAndSortCatalog", () => {
     expect(SAMPLE_ITEMS.map((i) => i.item_id)).toEqual(snapshot);
   });
 
-  test("sorts unpriced rows (min_price/low30 = 0) last in both directions like null", () => {
+  test("sorts unpriced rows (min_price/low30/median_7d = 0) last in both directions like null", () => {
     const soldOut = makeItem({
       item_id: 4242,
       name: "Sold Out Flux",
@@ -272,7 +272,12 @@ describe("filterAndSortCatalog", () => {
       supply: 0,
       sold_low_day: 3,
     });
-    const items = [...SAMPLE_ITEMS, soldOut];
+    const zeroMedian = makeItem({
+      item_id: 4243,
+      name: "Zero Median Flux",
+      median_7d: 0,
+    });
+    const items = [...SAMPLE_ITEMS, soldOut, zeroMedian];
 
     const byLow30Asc = filterAndSortCatalog(items, { sortBy: "low30", sortDir: "asc" });
     expect(byLow30Asc[0]!.item_id).toBe(118); // 5c Minor Healing Potion is the cheapest real listing
@@ -285,6 +290,14 @@ describe("filterAndSortCatalog", () => {
     const byLow30Desc = filterAndSortCatalog(items, { sortBy: "low30", sortDir: "desc" });
     expect(byLow30Desc[0]!.item_id).toBe(15758); // 400000c Pattern is the priciest visible low30
     expect(byLow30Desc[byLow30Desc.length - 1]!.item_id).toBe(4242);
+
+    const byMedianAsc = filterAndSortCatalog(items, { sortBy: "median_7d", sortDir: "asc" });
+    expect(byMedianAsc[0]!.item_id).toBe(118); // 5c Minor Healing Potion is the lowest real 7d median
+    expect(byMedianAsc.slice(-2).map((i) => i.item_id)).toEqual([4243, 9375]);
+
+    const byMedianDesc = filterAndSortCatalog(items, { sortBy: "median_7d", sortDir: "desc" });
+    expect(byMedianDesc[0]!.item_id).toBe(15758); // 560000c Pattern is the highest visible 7d median
+    expect(byMedianDesc.slice(-2).map((i) => i.item_id)).toEqual([4243, 9375]);
   });
 });
 

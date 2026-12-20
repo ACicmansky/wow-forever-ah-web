@@ -211,7 +211,9 @@ export function ItemDetail({ id }: { id: string }) {
 
             <div className="mkt-kpi">
               <span className="mkt-kpi-label">7d Median</span>
-              <span className="mkt-kpi-val">{item.median_7d !== null ? formatMoney(item.median_7d) : "—"}</span>
+              <span className="mkt-kpi-val">
+                {item.median_7d !== null && item.median_7d > 0 ? formatMoney(item.median_7d) : "—"}
+              </span>
               <span className="mkt-kpi-sub">
                 {pct !== null ? (
                   <span className={deltaClass(pct)}>{formatDeltaPct(pct)} vs 7d</span>

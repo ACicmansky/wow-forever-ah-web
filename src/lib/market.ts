@@ -189,7 +189,7 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
     case "low30":
       return item.low30 > 0 ? item.low30 : null;
     case "median_7d":
-      return item.median_7d;
+      return item.median_7d !== null && item.median_7d > 0 ? item.median_7d : null;
     case "delta_pct":
       return deltaPct(item);
     case "supply":
