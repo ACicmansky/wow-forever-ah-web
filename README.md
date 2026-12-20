@@ -51,6 +51,7 @@ token is configured; with either in place a bad credential is a plain `401`.
 
 - **Preview:** `POST /api/admin/config?dry_run=1` validates and version-checks exactly like a save, then answers
   `200 {"dry_run":true,"would_save":{…}}` without touching KV (a stale `expected_version` is still `409`).
+  Any other `dry_run` value (e.g. `true`) is `400 {"error":"invalid_dry_run"}`, never a silent real save.
 - **Provenance:** add `"actor": "<name>"` to the envelope (`^[A-Za-z0-9_.:@-]{1,64}$`) and the saved document carries
   `updated_by: "<name>"`; browser saves are stamped `"web"`.
 - **Rollback:** re-`POST` the previous document (keep what `GET` returned) with the current `expected_version` —

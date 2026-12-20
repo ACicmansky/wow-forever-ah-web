@@ -157,6 +157,9 @@ test("mock bearers mirror the Functions: read opens GETs, write opens POST, read
   expect(dry.status).toBe(200);
   expect(JSON.parse(dry.body)).toMatchObject({ dry_run: true, would_save: { version: 4, updated_by: "mock-bot" } });
   expect(JSON.parse((await request(handler, "GET", "/api/admin/config", "", READ)).body)).toMatchObject({ version: 3 });
+  // Any other dry_run value is refused outright (400), never a silent real save.
+  expect((await request(handler, "POST", "/api/admin/config?dry_run=true", envelope, WRITE)).status).toBe(400);
+  expect(JSON.parse((await request(handler, "GET", "/api/admin/config", "", READ)).body)).toMatchObject({ version: 3 });
 
   const saved = await request(handler, "POST", "/api/admin/config", envelope, WRITE);
   expect(saved.status).toBe(200);

@@ -121,6 +121,8 @@ export function mockApi(): Plugin {
 
         if (url.pathname === "/api/admin/config") {
           if (req.method === "POST") {
+            const dryRun = url.searchParams.get("dry_run");
+            if (dryRun !== null && dryRun !== "1") return reply(400, '{"error":"invalid_dry_run"}');
             const declared = Number(req.headers["content-length"]);
             if (Number.isFinite(declared) && declared > MAX_CONFIG_BYTES) {
               return reply(413, JSON.stringify({ error: "payload_too_large", max_bytes: MAX_CONFIG_BYTES }));
@@ -133,7 +135,7 @@ export function mockApi(): Plugin {
             if (!parsed.ok) return reply(parsed.status, JSON.stringify(parsed.body));
             const prepared = prepareConfigSave(parsed.expectedVersion, parsed.config, currentConfig(), undefined, parsed.actor);
             if (!prepared.ok) return reply(prepared.status, JSON.stringify(prepared.body));
-            if (url.searchParams.get("dry_run") === "1") return reply(200, JSON.stringify({ dry_run: true, would_save: prepared.nextConfig }));
+            if (dryRun === "1") return reply(200, JSON.stringify({ dry_run: true, would_save: prepared.nextConfig }));
             savedConfig = prepared.serialized;
             return reply(200, prepared.serialized);
           }

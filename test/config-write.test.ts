@@ -365,6 +365,20 @@ describe("POST /api/admin/config — ?dry_run=1 preview and updated_by provenanc
     expect(JSON.parse(store.get("config:alerts")!)).toMatchObject({ version: 4, cooldown_hours: 6 });
   });
 
+  test("?dry_run with any value other than exactly \"1\" is 400 invalid_dry_run and never writes KV", async () => {
+    const { env, store, raw } = seeded();
+    const body = JSON.stringify({ expected_version: 3, config: validConfig({ cooldown_hours: 6 }) });
+    for (const query of ["?dry_run=true", "?dry_run=0", "?dry_run=yes", "?dry_run=01", "?dry_run="]) {
+      const res = await sendPost(env, body, {}, `${CONFIG_URL}${query}`);
+      expect(res.status, query).toBe(400);
+      expect(await res.json(), query).toEqual({ error: "invalid_dry_run" });
+      expect(store.get("config:alerts"), query).toBe(raw);
+    }
+    // No dry_run parameter at all stays a normal save.
+    expect((await sendPost(env, body)).status).toBe(200);
+    expect(JSON.parse(store.get("config:alerts")!)).toMatchObject({ version: 4, cooldown_hours: 6 });
+  });
+
   test("actor stamps updated_by; a save without actor (the browser) is stamped \"web\"", async () => {
     const { env, store } = seeded();
     const res = await sendPost(env, JSON.stringify({ expected_version: 3, actor: "crewmate-1", config: validConfig() }), bearer);
