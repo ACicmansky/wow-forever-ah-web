@@ -56,8 +56,9 @@ token is configured; with either in place a bad credential is a plain `401`.
   `updated_by: "<name>"`; browser saves are stamped `"web"`.
 - **Rollback:** re-`POST` the previous document (keep what `GET` returned) with the current `expected_version` —
   forward-only, so the history shows it.
-- **Rotation:** put a new secret under the same name; the old token is rejected as soon as the new secret is live.
-  Remove both secrets to turn bot access off. Never commit a token — they live only in the Pages project.
+- **Rotation:** put a new secret under the same name, then redeploy — Pages applies variable and secret changes
+  on the next deployment, so the old token is still accepted until that deployment is live. Remove both secrets
+  and redeploy to turn bot access off. Never commit a token — they live only in the Pages project.
 
 ## Local development
 
