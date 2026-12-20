@@ -59,10 +59,9 @@ export function ItemDetail({ id }: { id: string }) {
   useEffect(() => {
     if (itemId === null) return;
     let alive = true;
-    const force = reloadTick > 0;
     setState((prev) => ({ ...prev, loading: true, catalogError: null, shardError: null }));
 
-    void Promise.allSettled([fetchCatalog(force), fetchItemShard(itemId, force)]).then(([catRes, shardRes]) => {
+    void Promise.allSettled([fetchCatalog(), fetchItemShard(itemId)]).then(([catRes, shardRes]) => {
       if (!alive) return;
       const item = catRes.status === "fulfilled" ? (catRes.value.find((row) => row.item_id === itemId) ?? null) : null;
       const catalogError = catRes.status === "rejected" ? describeError(catRes.reason) : null;

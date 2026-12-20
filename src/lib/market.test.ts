@@ -226,6 +226,9 @@ describe("filterAndSortCatalog", () => {
 
     const rare = filterAndSortCatalog(SAMPLE_ITEMS, { quality: "RARE" });
     expect(rare.map((i) => i.item_id).sort((a, b) => a - b)).toEqual([9375, 15758]);
+
+    const withNullQuality = [...SAMPLE_ITEMS, makeItem({ item_id: 5000, quality: null })];
+    expect(filterAndSortCatalog(withNullQuality, { quality: "UNKNOWN" })).toEqual([]);
   });
 
   test("sorts multi-column with nulls always last in both directions and does not mutate input", () => {
@@ -447,6 +450,7 @@ describe("fetchCatalog & fetchItemShard caching", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("boom", { status: 500 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(catalogPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response("missing", { status: 404 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(shardPayload), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -461,12 +465,17 @@ describe("fetchCatalog & fetchItemShard caching", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/market/catalog", undefined);
 
-    // Two items in the same shard (12359 % 16 === 7 and 7 % 16 === 7) share one cached fetch.
+    // Failed shard request evicts only that shard while keeping the cached catalog intact.
+    await expect(fetchItemShard(12359)).rejects.toThrow("API 404");
+    expect(await fetchCatalog()).toBe(first);
+
+    // Retry succeeds and two items in the same shard (12359 % 16 === 7 and 7 % 16 === 7) share one cached fetch.
     const s1 = await fetchItemShard(12359);
     const s2 = await fetchItemShard(7);
     expect(s1).toBe(s2);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/market/items/7", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "/api/market/items/7", undefined);
   });
 });
 

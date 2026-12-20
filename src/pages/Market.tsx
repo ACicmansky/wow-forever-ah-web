@@ -105,7 +105,7 @@ export function Market() {
   useEffect(() => {
     let alive = true;
     setError(null);
-    fetchCatalog(reloadTick > 0).then(
+    fetchCatalog().then(
       (rows) => {
         if (alive) setItems(rows);
       },

@@ -29,7 +29,7 @@ export interface CatalogQuery {
   search: string;
   kind: CatalogKindFilter;
   demand: CatalogDemandFilter;
-  quality: string; // "all" | "POOR" | "COMMON" | "UNCOMMON" | "RARE" | "EPIC" | "LEGENDARY" | "UNKNOWN"
+  quality: string; // "all" | "POOR" | "COMMON" | "UNCOMMON" | "RARE" | "EPIC" | "LEGENDARY"
   hideRandomSuffix: boolean;
   sortBy: CatalogSortKey;
   sortDir: SortDir;
@@ -99,8 +99,8 @@ export function shardForItem(itemId: number): number {
 }
 
 /** Fetches `/api/market/catalog` once and caches the unpacked rows in module memory. */
-export function fetchCatalog(force = false): Promise<CatalogItem[]> {
-  if (!force && catalogPromise) return catalogPromise;
+export function fetchCatalog(): Promise<CatalogItem[]> {
+  if (catalogPromise) return catalogPromise;
   const pending = request<CatalogPayload>("/api/market/catalog")
     .then((payload) => catalogItems(payload))
     .catch((err: unknown) => {
@@ -112,12 +112,10 @@ export function fetchCatalog(force = false): Promise<CatalogItem[]> {
 }
 
 /** Fetches `/api/market/items/${itemId % 16}` and caches each shard payload in module memory. */
-export function fetchItemShard(itemId: number, force = false): Promise<ItemShardPayload> {
+export function fetchItemShard(itemId: number): Promise<ItemShardPayload> {
   const shard = shardForItem(itemId);
-  if (!force) {
-    const cached = shardPromises.get(shard);
-    if (cached) return cached;
-  }
+  const cached = shardPromises.get(shard);
+  if (cached) return cached;
   const pending = request<ItemShardPayload>(`/api/market/items/${shard}`).catch((err: unknown) => {
     if (shardPromises.get(shard) === pending) shardPromises.delete(shard);
     throw err;
@@ -181,7 +179,6 @@ function matchesDemand(item: CatalogItem, demand: CatalogDemandFilter): boolean 
 
 function matchesQuality(item: CatalogItem, quality: string): boolean {
   if (quality === "all") return true;
-  if (quality === "UNKNOWN") return item.quality === null;
   return item.quality !== null && item.quality.toUpperCase() === quality.toUpperCase();
 }
 

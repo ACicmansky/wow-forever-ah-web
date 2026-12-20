@@ -8,17 +8,15 @@ import {
   diffConfigs,
   fetchAlertCandidates,
   fetchAlertConfig,
-  fetchCatalog,
-  fetchItemShard,
-  itemShard,
   normalizeConfigForEditor,
   saveAlertConfig,
   validateSharedAlertConfig,
   type EditorAlertConfig,
   type ValidationError,
 } from "../lib/alerts";
+import { fetchCatalog, fetchItemShard, shardForItem } from "../lib/market";
 import { formatTime } from "../lib/useOps";
-import { catalogItems, type AlertCandidatesPayload, type CatalogItem, type ItemShardPayload, type SharedAlertConfig } from "../types/ah";
+import type { AlertCandidatesPayload, CatalogItem, ItemShardPayload, SharedAlertConfig } from "../types/ah";
 import "../styles/alerts.css";
 
 type Tab = "watchlist" | "rules" | "inspector";
@@ -95,8 +93,8 @@ export function Alerts() {
     void loadConfig();
     void loadCandidates();
     fetchCatalog()
-      .then((payload) => {
-        if (payload) setCatalog(catalogItems(payload));
+      .then((rows) => {
+        setCatalog(rows);
       })
       .catch(() => {
         // Watchlist and rules remain usable even if market catalog is not yet published.
@@ -106,26 +104,33 @@ export function Alerts() {
   // Fetch only the `items/:shard` buckets needed for watched items to compute live order-book depth.
   const neededShardsKey = useMemo(() => {
     if (!draft) return "";
-    const unique = [...new Set(draft.thresholds.watchlist.map((entry) => itemShard(entry.item_id)))].sort((a, b) => a - b);
-    return unique.join(",");
+    const byShard = new Map<number, number>();
+    for (const entry of draft.thresholds.watchlist) {
+      const shard = shardForItem(entry.item_id);
+      if (!byShard.has(shard)) byShard.set(shard, entry.item_id);
+    }
+    return [...byShard.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([shard, itemId]) => `${shard}:${itemId}`)
+      .join(",");
   }, [draft]);
 
   useEffect(() => {
     if (!neededShardsKey) return;
     const missing = neededShardsKey
       .split(",")
-      .map(Number)
-      .filter((shard) => !requestedShards.current.has(shard));
+      .map((pair) => pair.split(":").map(Number) as [number, number])
+      .filter(([shard]) => !requestedShards.current.has(shard));
     if (missing.length === 0) return;
 
-    for (const shard of missing) requestedShards.current.add(shard);
+    for (const [shard] of missing) requestedShards.current.add(shard);
     let alive = true;
     let settled = false;
     setShardsLoading(true);
     Promise.all(
-      missing.map(async (shard) => {
+      missing.map(async ([shard, itemId]) => {
         try {
-          return [shard, await fetchItemShard(shard)] as const;
+          return [shard, await fetchItemShard(itemId)] as const;
         } catch {
           return [shard, null] as const;
         }
@@ -146,7 +151,7 @@ export function Alerts() {
     return () => {
       alive = false;
       if (!settled) {
-        for (const shard of missing) requestedShards.current.delete(shard);
+        for (const [shard] of missing) requestedShards.current.delete(shard);
       }
     };
   }, [neededShardsKey]);
