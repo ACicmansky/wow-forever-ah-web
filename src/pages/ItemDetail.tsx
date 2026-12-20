@@ -181,9 +181,16 @@ export function ItemDetail({ id }: { id: string }) {
         </div>
 
         {state.catalogError && (
-          <div className="mkt-notice" role="status">
-            Catalog summary unavailable: {state.catalogError}
-          </div>
+          <>
+            <div className="mkt-notice" role="status">
+              Catalog summary unavailable: {state.catalogError}
+            </div>
+            <div>
+              <button type="button" className="btn" onClick={() => setReloadTick((n) => n + 1)}>
+                Retry catalog fetch
+              </button>
+            </div>
+          </>
         )}
 
         {item && (
@@ -206,7 +213,13 @@ export function ItemDetail({ id }: { id: string }) {
               <span className="mkt-kpi-label">7d Median</span>
               <span className="mkt-kpi-val">{item.median_7d !== null ? formatMoney(item.median_7d) : "—"}</span>
               <span className="mkt-kpi-sub">
-                {pct !== null ? <span className={deltaClass(pct)}>{formatDeltaPct(pct)} vs 7d</span> : "No 7d baseline"}
+                {pct !== null ? (
+                  <span className={deltaClass(pct)}>{formatDeltaPct(pct)} vs 7d</span>
+                ) : item.median_7d === null || item.median_7d <= 0 ? (
+                  "No 7d baseline"
+                ) : (
+                  "No live listing"
+                )}
               </span>
             </div>
 
