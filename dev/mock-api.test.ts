@@ -10,6 +10,8 @@ type Reply = { status: number; body: string; headers: Record<string, string> };
 
 const LOGIN = "/api/auth/login";
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
+const READ_TOKEN = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
+const WRITE_TOKEN = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";
 
 function mockMiddleware(): Middleware {
   let handler: Middleware | undefined;
@@ -132,8 +134,8 @@ test("mock /api/admin/config: enforces auth, validation, 413 cap, 409 lock, and 
 
 test("mock bearers mirror the Functions: read opens GETs, write opens POST, read on POST is 403, unknown is 401", async () => {
   const handler = mockMiddleware();
-  const READ = { authorization: "Bearer dev-bot-read-token-000000000000000" };
-  const WRITE = { authorization: "Bearer dev-bot-write-token-000000000000000" };
+  const READ = { authorization: `Bearer ${READ_TOKEN}` };
+  const WRITE = { authorization: `Bearer ${WRITE_TOKEN}` };
   for (const headers of [READ, WRITE]) {
     expect((await request(handler, "GET", "/api/admin/config", "", headers)).status).toBe(200);
     expect((await request(handler, "GET", "/api/market/ops", "", headers)).status).toBe(200);

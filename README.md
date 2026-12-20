@@ -18,13 +18,13 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | --- | --- |
 | `/`, `/item/:id`, `/alerts`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; the client redirects to `/login` when it has no session |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
-| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie, **unless** `PUBLIC_MARKET=true` |
-| `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always |
+| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` |
+| `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
 
 Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
 `functions/_lib/auth.ts`, applied by `functions/_middleware.ts`).
-Unauthenticated API calls get `401` JSON; if `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing every
-gated route answers `503` (auth never silently turns off).
+Unauthenticated API calls get `401` JSON; if `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing and no
+usable Bearer token is configured, every gated route answers `503` (auth never silently turns off).
 
 Sessions are `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` cookies (`Secure` on HTTPS) holding
 `<expiry>.<HMAC-SHA256(expiry, AUTH_SECRET)>`; the password is compared through constant-time SHA-256 digests.
