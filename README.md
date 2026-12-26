@@ -6,11 +6,12 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 - **Frontend:** Vite + React + TypeScript, a minimal History-API router, custom WoW Forever CSS (obsidian & gold,
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
-  `catalog`, `items:0`…`items:15`, and the gzipped admin keys are streamed straight from KV untouched (no
-  catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
+  `catalog`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
+  (no catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
   the validated `config:alerts` write parses JSON).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
-  (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`).
+  (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`), plus the
+  gzipped Lua `tooltip_lua` key published by the collector.
   Catalog rows end with four optional timing columns — `best_buy_hour`, `best_buy_pct`, `best_sell_hour`, `best_sell_pct`
   (see [Best Time to Buy & Sell](#best-time-to-buy--sell)); rows without them render no timing.
   `config:alerts` is the one writable key: the `/alerts` editor saves it via `POST /api/admin/config`
@@ -36,8 +37,9 @@ password. Remove the variable (or set it to anything else) in `wrangler.toml` an
 latest increment, and alert config version/source only while signed in.
 `GET /api/market/tooltip` streams the pre-rendered gzipped Lua table `tooltip_lua` (`ForeverAHTooltip_Data` — the
 price table for the standalone ForeverAHTooltip addon updater) as `text/plain; charset=utf-8`, untouched like the
-other gzip keys; it shares the market gating and `Cache-Control` above, so the updater needs no credential while the
-market is public and answers `404 {"error":"not_found","key":"tooltip_lua"}` until the collector publishes it.
+other gzip keys; like the other `/api/market/*` routes, it shares the market gating (so the updater needs no
+credential while the market is public), sends `Cache-Control: public, max-age=60` when public (`private, max-age=60`
+when private), and answers `404 {"error":"not_found","key":"tooltip_lua"}` until the collector publishes it.
 Unauthenticated API calls get `401` JSON; the client turns a `401` into a redirect to `/login?next=<same-origin path>`
 (`safeNextPath` rejects other hosts, `//`, backslashes, control characters, and schemes) and sends the user back there after signing in.
 If `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing and no
@@ -133,7 +135,7 @@ npm run build          # dist/ (what Pages deploys)
    `PUBLIC_MARKET` is a non-secret variable managed in `wrangler.toml` under `[vars]` (already `"true"`; Pages treats
    `wrangler.toml` as the source of truth when `pages_build_output_dir` is set). Change or remove it in `wrangler.toml`
    and redeploy to close the market.
-4. Publish data: the hourly collector (`wowctl ah sync-blizzard --remote-run`) uploads the 19 keys via the
+4. Publish data: the hourly collector (`wowctl ah sync-blizzard --remote-run`) uploads the exported KV keys via the
    KV bulk API; until the first run every market route answers `404 {"error":"not_found"}` and the header pill shows red.
 
 Only a Pages project without a top-level `404.html` serves `index.html` for SPA routes — do not add one.
