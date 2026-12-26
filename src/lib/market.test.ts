@@ -16,7 +16,7 @@ import {
   shardForItem,
   vendorAhFloor,
 } from "./market";
-import { CATALOG_COLS } from "../types/ah";
+import { CATALOG_COLS, catalogItems } from "../types/ah";
 import type { Bar, CatalogItem, CatalogPayload, ItemShardPayload } from "../types/ah";
 
 function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
@@ -41,6 +41,10 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     dos: 2.0,
     demand_conf: "HIGH",
     is_random_suffix: false,
+    best_buy_hour: null,
+    best_buy_pct: null,
+    best_sell_hour: null,
+    best_sell_pct: null,
     ...overrides,
   };
 }
@@ -318,6 +322,21 @@ describe("vendorAhFloor & delta helpers", () => {
     expect(vendorAhFloor(sellPrice)).toBe(expected);
   });
 
+  test("sorts by best_buy_pct ascending (deepest discount first) and best_sell_pct descending (highest premium first), nulls last either way", () => {
+    const items = [
+      makeItem({ item_id: 1, best_buy_pct: -8, best_sell_pct: 4 }),
+      makeItem({ item_id: 2, best_buy_pct: null, best_sell_pct: null }),
+      makeItem({ item_id: 3, best_buy_pct: -21.5, best_sell_pct: 18.2 }),
+      makeItem({ item_id: 4, best_buy_pct: 3, best_sell_pct: null }),
+    ];
+    const order = (sortBy: "best_buy_pct" | "best_sell_pct", sortDir: "asc" | "desc") =>
+      filterAndSortCatalog(items, { sortBy, sortDir }).map((item) => item.item_id);
+    expect(order("best_buy_pct", "asc")).toEqual([3, 1, 4, 2]);
+    expect(order("best_buy_pct", "desc")).toEqual([4, 1, 3, 2]);
+    expect(order("best_sell_pct", "desc")).toEqual([3, 1, 2, 4]);
+    expect(order("best_sell_pct", "asc")).toEqual([1, 3, 2, 4]);
+  });
+
   test("deltaPct and formatDeltaPct handle positive, negative, zero, and null", () => {
     expect(deltaPct({ low30: 100, median_7d: null })).toBeNull();
     expect(deltaPct({ low30: 100, median_7d: 0 })).toBeNull();
@@ -431,6 +450,26 @@ describe("filterBarsByRange", () => {
   });
 });
 
+describe("catalogItems timing columns", () => {
+  const row = (tail: unknown[]): unknown[] => [13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, ...tail];
+  const payload = (cols: readonly string[], rows: unknown[][]) => catalogItems({ schema_version: 1, generated_at: "2026-12-19T18:44:55Z", cols: [...cols], rows });
+
+  test("resolves the four trailing best_* columns", () => {
+    const [item] = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5])]);
+    expect(item).toMatchObject({ best_buy_hour: 3, best_buy_pct: -14.2, best_sell_hour: 15, best_sell_pct: 18.5 });
+  });
+
+  test("an older payload without the columns, or with them empty, maps to null — never undefined", () => {
+    const older = CATALOG_COLS.slice(0, 20);
+    const sparse = CATALOG_COLS; // declared but absent from the row
+    const items = [...payload(older, [row([])]), ...payload(sparse, [row([])]), ...payload(sparse, [row([4, -9.1, null, undefined])])];
+    expect(items[0]).toMatchObject({ name: "Black Lotus", best_buy_hour: null, best_buy_pct: null, best_sell_hour: null, best_sell_pct: null });
+    expect(items[1]).toMatchObject({ best_buy_hour: null, best_sell_pct: null });
+    expect(items[2]).toMatchObject({ best_buy_hour: 4, best_buy_pct: -9.1, best_sell_hour: null, best_sell_pct: null });
+    for (const item of items) expect(Object.values(item).includes(undefined)).toBe(false);
+  });
+});
+
 describe("fetchCatalog & fetchItemShard caching", () => {
   test("shardForItem computes item_id % 16 and rejects negative/non-integer IDs", () => {
     expect(shardForItem(0)).toBe(0);
@@ -538,6 +577,9 @@ describe("market UI widgets (SSR smoke)", () => {
     );
     expect(baitHtml).toContain("BAIT");
     expect(baitHtml).toContain("1 likely bait");
-    expect(baitHtml).toContain("5g 00s");
+    // Prices render as tinted WoW coins: the text still reads like formatMoney.
+    expect(baitHtml).toContain('>5g</span> <span class="money-s">00s</span>');
+    expect(baitHtml).toContain("money-g");
+    expect(baitHtml).toContain("money-c");
   });
 });

@@ -1,7 +1,8 @@
 /**
  * Local-dev stand-in for the Pages Functions (no Cloudflare account, no wrangler): `npm run dev` serves
  * `fixtures/*.json` through the same `/api/*` contract — gzipped pass-through, cookie login, 401s.
- * Password: DEV_AUTH_PASSWORD (default "dev"). DEV_PUBLIC_MARKET=true opens the market like PUBLIC_MARKET.
+ * Password: DEV_AUTH_PASSWORD (default "dev"). The market is open like PUBLIC_MARKET=true unless
+ * DEV_PUBLIC_MARKET=false (mirrors production, where wrangler.toml sets PUBLIC_MARKET = "true").
  * Bearers: DEV_BOT_TOKEN_READ / DEV_BOT_TOKEN_WRITE, same scopes and ≥32-char rule as the real Functions.
  */
 import { readFileSync } from "node:fs";
@@ -16,7 +17,7 @@ type Res = ServerResponse;
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
-const PUBLIC = process.env.DEV_PUBLIC_MARKET === "true";
+const PUBLIC = (process.env.DEV_PUBLIC_MARKET ?? "true") === "true";
 const COOKIE = "ah_session=dev";
 const TOKEN_READ = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
 const TOKEN_WRITE = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";

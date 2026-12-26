@@ -7,3 +7,9 @@ compatibility_date = "2026-12-01"
 [[kv_namespaces]]
 binding = "AH_KV"
 id = "96141714b8534c0abbc6a8e787e3d892"
+
+# The Market is public: `/api/market/*` needs no session. `/api/admin/*` and the `/alerts` editor always
+# need the password session. Set this to "false" (or remove it) to make the market private again.
+# AUTH_PASSWORD, AUTH_SECRET, and BOT_TOKEN_* stay Pages secrets — never in this file.
+[vars]
+PUBLIC_MARKET = "true"

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type Session } from "./lib/api";
-import { Link, Navigate, Router, matchPath, useRouter } from "./lib/router";
+import { Link, Navigate, Router, loginPath, matchPath, safeNextPath, useRouter } from "./lib/router";
 import { formatAge, freshness, useOps } from "./lib/useOps";
+import { AhCrest } from "./components/AhCrest";
 import { OpsPill } from "./components/OpsPill";
 import { Alerts } from "./pages/Alerts";
 import { ItemDetail } from "./pages/ItemDetail";
@@ -34,25 +35,34 @@ function Shell() {
 
   if (!session) return null;
 
-  const refresh = () => api.session().then(setSession, (err: unknown) => setSession({ ...session, authenticated: false, error: describe(err) }));
+  const refresh = (): Promise<void> =>
+    api.session().then(setSession, (err: unknown) => setSession({ ...session, authenticated: false, error: describe(err) }));
   const { level, ageSec } = freshness(ops);
 
   return (
     <div className="app">
       <header className="topbar">
         <Link to="/" className="brand">
+          <AhCrest className="brand-crest" />
           WoW Forever AH
         </Link>
         <nav className="nav" aria-label="Main">
           <Link to="/">Market</Link>
-          <Link to="/alerts">Alerts &amp; Rules</Link>
+          <Link
+            to="/alerts"
+            className="nav-alerts"
+            title={session.authenticated ? undefined : "Sign in to open Alerts & Rules"}
+          >
+            {!session.authenticated && <LockIcon />}
+            Alerts &amp; Rules
+          </Link>
           {session.authenticated && (
             <button type="button" className="btn" onClick={() => void api.logout().then(refresh, refresh)}>
               Log out
             </button>
           )}
         </nav>
-        {canBrowse && <OpsPill ops={ops} />}
+        {canBrowse && <OpsPill ops={ops} authenticated={session.authenticated} />}
       </header>
       {session.error && (
         <div role="alert" className="banner">
@@ -72,14 +82,39 @@ function Shell() {
   );
 }
 
-function Routes({ session, onLogin }: { session: State; onLogin: () => void }) {
-  const { path } = useRouter();
-  if (path === "/login") return session.authenticated ? <Navigate to="/" /> : <Login onLogin={onLogin} notice={session.error} />;
-  if (!session.authenticated && !session.publicMarket) return <Navigate to="/login" />;
+/** Padlock on the `Alerts & Rules` link while signed out. */
+function LockIcon() {
+  return (
+    <svg className="nav-lock" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+function Routes({ session, onLogin }: { session: State; onLogin: () => Promise<void> }) {
+  const { path, search } = useRouter();
+  const requested = safeNextPath(new URLSearchParams(search).get("next"));
+
+  // `/login`: already signed in → straight on to `next`; otherwise sign in, then open `next` — the page
+  // that asked, or Alerts & Rules when the Market is public and the root when it is private.
+  if (path === "/login") {
+    if (session.authenticated) return <Navigate to={requested ?? "/"} />;
+    return (
+      <Login
+        onLogin={onLogin}
+        next={requested ?? (session.publicMarket ? "/alerts" : "/")}
+        publicMarket={session.publicMarket}
+        notice={session.error}
+      />
+    );
+  }
+  // Private market: everything needs the session. Public market: only the Alerts & Rules editor does.
+  if (!session.authenticated && !session.publicMarket) return <Navigate to={loginPath(path + search)} />;
   if (path === "/") return <Market />;
   const item = matchPath("/item/:id", path);
   if (item) return <ItemDetail id={item.id!} />;
-  if (path === "/alerts") return session.authenticated ? <Alerts /> : <Navigate to="/login" />;
+  if (path === "/alerts") return session.authenticated ? <Alerts /> : <Navigate to={loginPath(path + search)} />;
   return (
     <section className="card">
       <h1>Not found</h1>
@@ -87,4 +122,3 @@ function Routes({ session, onLogin }: { session: State; onLogin: () => void }) {
     </section>
   );
 }
-

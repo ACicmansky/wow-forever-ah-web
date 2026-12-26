@@ -4,14 +4,23 @@
  * copper is dropped when zero); `parseMoney` reads the same shapes plus bare copper back.
  */
 
-export function formatMoney(copper: number): string {
+export interface MoneyParts {
+  sign: "-" | "";
+  gold: number;
+  silver: number;
+  copper: number;
+}
+
+/** Splits copper into whole coins; `formatMoney` and the `<Money>` component render the same parts. */
+export function moneyParts(copper: number): MoneyParts {
   if (!Number.isFinite(copper)) throw new RangeError(`copper must be a finite number, got ${copper}`);
   const n = Math.round(copper);
-  const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
-  const gold = Math.floor(abs / 10000);
-  const silver = Math.floor((abs % 10000) / 100);
-  const coins = abs % 100;
+  return { sign: n < 0 ? "-" : "", gold: Math.floor(abs / 10000), silver: Math.floor((abs % 10000) / 100), copper: abs % 100 };
+}
+
+export function formatMoney(copper: number): string {
+  const { sign, gold, silver, copper: coins } = moneyParts(copper);
   const cents = coins ? ` ${String(coins).padStart(2, "0")}c` : "";
   if (gold > 0) return `${sign}${gold}g ${String(silver).padStart(2, "0")}s${cents}`;
   if (silver > 0) return `${sign}${silver}s${cents}`;

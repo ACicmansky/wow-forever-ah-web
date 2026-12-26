@@ -1,16 +1,26 @@
-/* Dark trading theme: crisp contrast, tabular numerals for anything numeric, phone-first layout. */
+/*
+ * Azeroth Auction House ledger: warm obsidian surfaces with antique-gold hairlines, parchment text, Cinzel
+ * display type over a crisp system sans, tabular numerals for anything numeric, phone-first layout.
+ */
 :root {
-  --bg: #0b0e14;
-  --panel: #131824;
-  --panel-2: #1b2233;
-  --line: #263044;
-  --text: #e6e9f0;
-  --muted: #8b94a7;
+  --bg: #0d0b09;
+  --panel: #16120e;
+  --panel-2: #1e1812;
+  --line: #271f17;
+  --hairline: rgba(212, 165, 72, 0.25);
+  --gold: #d4a548;
+  --gold-bright: #f5c85b;
+  --bronze: #7a5c2e;
+  --text: #efe5d2;
+  --muted: #a99b84;
   --green: #3ddc84;
   --amber: #f5b342;
-  --red: #ff5c5c;
-  --gold: #f0c341;
-  --accent: #4c8dff;
+  --red: #ff6b6b;
+  --accent: #d4a548;
+  --coin-gold: #f5c84b;
+  --coin-silver: #c9d2db;
+  --coin-copper: #d8844c;
+  --font-display: "Cinzel", "Palatino Linotype", Georgia, serif;
   color-scheme: dark;
 }
 
@@ -30,8 +40,62 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  /* Lantern-warm ambient glow behind the header. */
+  background:
+    radial-gradient(1100px 560px at 50% -220px, rgba(245, 200, 91, 0.13), transparent 70%),
+    radial-gradient(800px 420px at 100% 0, rgba(212, 165, 72, 0.07), transparent 70%),
+    var(--bg);
 }
 
+h1,
+h2,
+h3,
+.brand {
+  font-family: var(--font-display);
+}
+
+h1,
+h2,
+h3 {
+  color: var(--gold-bright);
+  font-weight: 700;
+  letter-spacing: 0.015em;
+}
+
+.num,
+table,
+.pill,
+.popover dd,
+.mkt-kpi-val,
+.mkt-kpi-sub,
+.mkt-readout,
+.money {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
+/* Money: WoW coins in their metal */
+.money {
+  white-space: nowrap;
+}
+
+.money-g {
+  color: var(--coin-gold);
+}
+
+.money-s {
+  color: var(--coin-silver);
+}
+
+.money-c {
+  color: var(--coin-copper);
+}
+
+/* Topbar: double-bezeled header with the Auction House crest */
 .topbar {
   position: relative;
   display: flex;
@@ -39,40 +103,90 @@ body {
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
   padding: 0.6rem 1rem;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #231b12 0%, var(--panel) 100%);
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: 0 1px 0 rgba(245, 200, 91, 0.07), 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(212, 165, 72, 0.45), transparent);
+  pointer-events: none;
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--text);
+  font-size: 1.02rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
   text-decoration: none;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
 }
 
-.brand::before {
-  content: "◆";
-  color: var(--gold);
-  margin-right: 0.4rem;
+.brand:hover {
+  color: #ffd873;
+}
+
+.brand-crest {
+  width: 1.95rem;
+  height: 1.95rem;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.3rem;
 }
 
 .nav a {
+  display: inline-flex;
+  align-items: center;
   color: var(--muted);
   text-decoration: none;
-  padding: 0.35rem 0.6rem;
+  padding: 0.38rem 0.7rem;
   border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 0.93rem;
+  letter-spacing: 0.01em;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
-.nav a:hover,
-.nav a[aria-current="page"] {
+.nav a:hover {
   color: var(--text);
-  background: var(--panel-2);
+  background: rgba(212, 165, 72, 0.08);
+}
+
+.nav a[aria-current="page"] {
+  color: var(--gold-bright);
+  background: rgba(212, 165, 72, 0.1);
+  border-color: var(--hairline);
+}
+
+.nav-lock {
+  width: 0.82rem;
+  height: 0.82rem;
+  margin-right: 0.35rem;
+  color: var(--bronze);
+  transition: color 0.15s ease;
+}
+
+.nav a:hover .nav-lock {
+  color: var(--gold-bright);
 }
 
 .nav .btn {
@@ -90,13 +204,14 @@ body {
   gap: 0.45rem;
   padding: 0.35rem 0.75rem;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, #2a2119, var(--panel-2));
   color: var(--text);
   font: inherit;
-  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
   white-space: nowrap;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(245, 200, 91, 0.08);
 }
 
 .dot {
@@ -124,9 +239,9 @@ body {
   width: min(24rem, calc(100vw - 2rem));
   padding: 0.75rem 1rem;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--hairline);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
   font-size: 0.9rem;
   z-index: 10;
 }
@@ -145,33 +260,46 @@ body {
 
 .popover dd {
   margin: 0;
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .banner {
   padding: 0.6rem 1rem;
-  background: rgba(255, 92, 92, 0.12);
-  border-bottom: 1px solid var(--red);
-  color: #ffd0d0;
+  background: rgba(255, 107, 107, 0.12);
+  border-bottom: 1px solid rgba(255, 107, 107, 0.5);
+  color: #ffd6d0;
 }
 
 .page {
   flex: 1;
-  width: min(1100px, 100%);
+  width: min(1340px, 100%);
   margin: 0 auto;
   padding: 1.25rem;
 }
 
+/* Cards: gold-accented edges with an inner bezel */
 .card {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  position: relative;
+  background: linear-gradient(180deg, rgba(245, 200, 91, 0.035), rgba(245, 200, 91, 0) 38%), var(--panel);
+  border: 1px solid var(--hairline);
   border-radius: 12px;
   padding: 1.5rem;
+  box-shadow:
+    inset 0 1px 0 rgba(245, 200, 91, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid rgba(212, 165, 72, 0.1);
+  border-radius: 8px;
+  pointer-events: none;
 }
 
 .login {
-  max-width: 22rem;
+  max-width: 23rem;
   margin: 3rem auto;
   display: grid;
   gap: 1rem;
@@ -179,11 +307,21 @@ body {
 
 .login h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: 1.5rem;
 }
 
 .login p {
   margin: 0;
+  line-height: 1.55;
+}
+
+.login strong {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.login .mkt-back {
+  justify-self: start;
 }
 
 label {
@@ -199,6 +337,13 @@ input {
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
+  transition: border-color 0.15s ease;
+}
+
+input:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(212, 165, 72, 0.15);
 }
 
 .btn {
@@ -206,15 +351,33 @@ input {
   padding: 0.4rem 0.8rem;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: var(--panel-2);
+  background: linear-gradient(180deg, #2a2119, var(--panel-2));
   color: var(--text);
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--hairline);
+  background: linear-gradient(180deg, #34291b, #231c13);
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
+  background: linear-gradient(180deg, #f3c352, #d9ab4f);
+  border-color: var(--bronze);
+  color: #1a1207;
+  font-weight: 600;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 1px 8px rgba(212, 165, 72, 0.22);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fbd066, #e0b255);
+  border-color: var(--gold);
 }
 
 .btn:disabled {
@@ -228,10 +391,6 @@ input {
 
 .muted {
   color: var(--muted);
-}
-
-.num {
-  font-variant-numeric: tabular-nums;
 }
 
 h1 {

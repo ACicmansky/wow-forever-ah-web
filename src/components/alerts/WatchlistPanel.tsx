@@ -12,6 +12,7 @@ import { shardForItem } from "../../lib/market";
 import { formatMoney, parseMoney } from "../../lib/money";
 import { Link } from "../../lib/router";
 import type { CatalogItem, ItemShardPayload, WatchlistEntry } from "../../types/ah";
+import { Money } from "../Money";
 
 interface WatchlistPanelProps {
   watchlist: WatchlistEntry[];
@@ -286,8 +287,13 @@ export function WatchlistPanel({
                               {watched && <span className="muted"> · watched</span>}
                             </span>
                             <span className="num muted">
-                              low30 {formatMoney(item.low30)}
-                              {item.median_7d != null ? ` · 7d ${formatMoney(item.median_7d)}` : ""}
+                              low30 <Money copper={item.low30} />
+                              {item.median_7d != null && (
+                                <>
+                                  {" · 7d "}
+                                  <Money copper={item.median_7d} />
+                                </>
+                              )}
                             </span>
                           </button>
                         </li>
@@ -349,9 +355,9 @@ export function WatchlistPanel({
                 <span>
                   Selected: <strong>{selectedItem.name ?? `#${selectedItem.item_id}`}</strong> (#{selectedItem.item_id})
                 </span>
-                <span>Current low30: {formatMoney(selectedItem.low30)}</span>
-                <span>7d median: {selectedItem.median_7d != null ? formatMoney(selectedItem.median_7d) : "—"}</span>
-                <span>Suggested cap: {formatMoney(suggestedCapCopper(selectedItem))}</span>
+                <span>Current low30: <Money copper={selectedItem.low30} /></span>
+                <span>7d median: {selectedItem.median_7d != null ? <Money copper={selectedItem.median_7d} /> : "—"}</span>
+                <span>Suggested cap: <Money copper={suggestedCapCopper(selectedItem)} /></span>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -432,9 +438,9 @@ export function WatchlistPanel({
                           <span className="muted num alerts-id">#{entry.item_id}</span>
                         </div>
                       </td>
-                      <td className="num">{cat ? formatMoney(cat.low30) : <span className="muted">—</span>}</td>
+                      <td className="num">{cat ? <Money copper={cat.low30} /> : <span className="muted">—</span>}</td>
                       <td className="num">
-                        {cat?.median_7d != null ? formatMoney(cat.median_7d) : <span className="muted">—</span>}
+                        {cat?.median_7d != null ? <Money copper={cat.median_7d} /> : <span className="muted">—</span>}
                       </td>
                       <td>
                         <input

@@ -1,7 +1,7 @@
 /** Drives the dev mock's connect middleware directly: same /api/* contract as the real Functions (see its header). */
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { ViteDevServer } from "vite";
 import { mockApi } from "./mock-api";
 
@@ -51,6 +51,50 @@ async function request(
 }
 
 const post = (path: string, body: string) => request(mockMiddleware(), "POST", path, body);
+
+/** A middleware from a fresh module instance, as a `npm run dev` started with this DEV_PUBLIC_MARKET would build it. */
+async function middlewareWithPublicMarket(value: string | undefined): Promise<Middleware> {
+  const saved = process.env.DEV_PUBLIC_MARKET;
+  if (value === undefined) delete process.env.DEV_PUBLIC_MARKET;
+  else process.env.DEV_PUBLIC_MARKET = value;
+  vi.resetModules();
+  const fresh = await import("./mock-api");
+  if (saved === undefined) delete process.env.DEV_PUBLIC_MARKET;
+  else process.env.DEV_PUBLIC_MARKET = saved;
+  let handler: Middleware | undefined;
+  (fresh.mockApi().configureServer as (server: ViteDevServer) => void)(
+    { middlewares: { use: (fn: Middleware) => (handler = fn) } } as unknown as ViteDevServer,
+  );
+  if (!handler) throw new Error("mock-ah-api registered no middleware");
+  return handler;
+}
+
+test("DEV_PUBLIC_MARKET unset: the market is open like production — /api/market/* is 200 and public, /api/admin/* still 401", async () => {
+  const handler = await middlewareWithPublicMarket(undefined);
+  const ops = await request(handler, "GET", "/api/market/ops");
+  expect(ops.status).toBe(200);
+  expect(ops.headers["Cache-Control"]).toBe("public, max-age=60");
+  expect((await request(handler, "GET", "/api/market/items/0")).status).toBe(200);
+  const admin = await request(handler, "GET", "/api/admin/config");
+  expect(admin.status).toBe(401);
+  expect(JSON.parse(admin.body)).toEqual({ error: "unauthorized" });
+  expect(JSON.parse((await request(handler, "GET", "/api/auth/session")).body)).toEqual({ authenticated: false, publicMarket: true });
+});
+
+test("DEV_PUBLIC_MARKET=false: private like a deployment without PUBLIC_MARKET — the market needs the cookie", async () => {
+  const handler = await middlewareWithPublicMarket("false");
+  expect((await request(handler, "GET", "/api/market/ops")).status).toBe(401);
+  const withCookie = await request(handler, "GET", "/api/market/ops", "", { cookie: "ah_session=dev" });
+  expect(withCookie.status).toBe(200);
+  expect(withCookie.headers["Cache-Control"]).toBe("private, max-age=60");
+  expect((await request(handler, "GET", "/api/admin/config")).status).toBe(401);
+  expect(JSON.parse((await request(handler, "GET", "/api/auth/session")).body)).toEqual({ authenticated: false, publicMarket: false });
+});
+
+test("only the exact string \"true\" opens the dev market, like isPublicMarket in production", async () => {
+  expect((await request(await middlewareWithPublicMarket("TRUE"), "GET", "/api/market/ops")).status).toBe(401);
+  expect((await request(await middlewareWithPublicMarket("true"), "GET", "/api/market/ops")).status).toBe(200);
+});
 
 test("mock login: a malformed JSON body is a 401 like the real endpoint, never a crash", async () => {
   const res = await post(LOGIN, "{not json");

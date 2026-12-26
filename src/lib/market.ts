@@ -21,7 +21,9 @@ export type CatalogSortKey =
   | "sold_low_day"
   | "dos"
   | "relist_noise"
-  | "demand_conf";
+  | "demand_conf"
+  | "best_buy_pct"
+  | "best_sell_pct";
 
 export type SortDir = "asc" | "desc";
 
@@ -202,6 +204,10 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
       return item.relist_noise;
     case "demand_conf":
       return DEMAND_RANK[item.demand_conf];
+    case "best_buy_pct":
+      return item.best_buy_pct;
+    case "best_sell_pct":
+      return item.best_sell_pct;
   }
 }
 
