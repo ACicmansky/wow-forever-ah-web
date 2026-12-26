@@ -87,14 +87,16 @@ export function OpsDetails({
         <>
           <dt>Exported</dt>
           <dd>{formatTime(generatedAtMs(data.generated_at))}</dd>
-          {authenticated && (
-            <>
-              <dt>Alerts</dt>
-              <dd>
-                {data.alerts_status ?? "unknown"} · config v{data.config_version ?? "—"} ({data.config_source})
-              </dd>
-            </>
-          )}
+          {authenticated &&
+            (data.alerts_status !== undefined || data.config_version !== undefined || data.config_source !== undefined) && (
+              <>
+                <dt>Alerts</dt>
+                <dd>
+                  {data.alerts_status ?? "unknown"} · config v{data.config_version ?? "—"}
+                  {data.config_source ? ` (${data.config_source})` : ""}
+                </dd>
+              </>
+            )}
         </>
       )}
       {error && (

@@ -6,6 +6,7 @@ import { onRequestGet as session } from "../functions/api/auth/session";
 import { ORIGIN, PASSWORD, SECRET, ctx, post, signIn, testEnv } from "./ctx";
 
 const OPS = `${ORIGIN}/api/market/ops`;
+const ADMIN_OPS = `${ORIGIN}/api/admin/ops`;
 const ADMIN = `${ORIGIN}/api/admin/config`;
 const LOGIN = `${ORIGIN}/api/auth/login`;
 const SESSION = `${ORIGIN}/api/auth/session`;
@@ -151,13 +152,18 @@ test("private by default: market and admin routes need the cookie", async () => 
   expect(await (await onRequest(ctx(env, { url: ADMIN, cookie }))).text()).toBe("next");
 });
 
-test("PUBLIC_MARKET=true opens /api/market/* while /api/admin/* stays gated", async () => {
-  const env = testEnv({}, { PUBLIC_MARKET: "true" });
+test("PUBLIC_MARKET=true opens /api/market/* while /api/admin/* (including /api/admin/ops) stays gated", async () => {
+  const env = botEnv({ PUBLIC_MARKET: "true" });
   expect(await (await onRequest(ctx(env, { url: OPS }))).text()).toBe("next");
-  expect((await onRequest(ctx(env, { url: ADMIN }))).status).toBe(401);
-  expect(await (await onRequest(ctx(env, { url: ADMIN, cookie: await signIn(env) }))).text()).toBe("next");
+  for (const url of [ADMIN, ADMIN_OPS]) {
+    expect((await onRequest(ctx(env, { url }))).status, url).toBe(401);
+    expect(await (await onRequest(ctx(env, { url, cookie: await signIn(env) }))).text(), url).toBe("next");
+    expect(await (await onRequest(ctx(env, { url, headers: bearer(READ_TOKEN) }))).text(), url).toBe("next");
+    expect((await onRequest(ctx(env, { method: "POST", url, body: "{}", headers: bearer(READ_TOKEN) }))).status, url).toBe(403);
+  }
   // Public market still never bypasses a broken config for the gated routes.
   expect((await onRequest(ctx(testEnv({}, { PUBLIC_MARKET: "true", AUTH_SECRET: "x" }), { url: ADMIN }))).status).toBe(503);
+  expect((await onRequest(ctx(testEnv({}, { PUBLIC_MARKET: "true", AUTH_SECRET: "x" }), { url: ADMIN_OPS }))).status).toBe(503);
 });
 
 test("only the exact string \"true\" opens the market", () => {

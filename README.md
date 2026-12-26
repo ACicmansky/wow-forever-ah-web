@@ -6,8 +6,9 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 - **Frontend:** Vite + React + TypeScript, a ~50-line History-API router, custom WoW Forever CSS (obsidian & gold,
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
-  market data is streamed straight from KV as the gzip bytes the collector stored (no market-JSON parsing in the
-  Worker; only the validated `config:alerts` write parses JSON).
+  `catalog`, `items:0`…`items:15`, and the gzipped admin keys are streamed straight from KV untouched (no
+  catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
+  the validated `config:alerts` write parses JSON).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
   (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`).
   Catalog rows end with four optional timing columns — `best_buy_hour`, `best_buy_pct`, `best_sell_hour`, `best_sell_pct`
@@ -22,14 +23,17 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | `/`, `/item/:id`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; when `PUBLIC_MARKET` is off, the client redirects `/` and `/item/:id` to `/login` if it has no session |
 | `/alerts` | public shell, but the page needs a session: signed-out visitors land on `/login?next=/alerts` and return to it (query kept, e.g. `?add=<id>`) after signing in |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
-| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` |
-| `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
+| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15) | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
+| `/api/admin/ops`, `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
 
 Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
 `functions/_lib/auth.ts`, applied by `functions/_middleware.ts`). It is **on by default**: `wrangler.toml` sets
 `PUBLIC_MARKET = "true"` under `[vars]`, so a fresh deployment is public and only `/alerts` and `/api/admin/*` need a
-password. Remove the variable (or set it to anything else) to close the market again. The header pill shows the
-collector's repo, tag, and last error only while signed in.
+password. Remove the variable (or set it to anything else) in `wrangler.toml` and redeploy to close the market again.
+`GET /api/market/ops` redacts KV `ops` at the edge to public freshness fields (`schema_version`, `generated_at`,
+`latest_snapshot_ts`, `houses`, `item_count`), while signed-in sessions fetch the full payload from authenticated
+`GET /api/admin/ops` (`Cache-Control: private, no-store`); the header pill shows collector status, last error,
+latest increment, and alert config version/source only while signed in.
 Unauthenticated API calls get `401` JSON; the client turns a `401` into a redirect to `/login?next=<same-origin path>`
 (`safeNextPath` rejects other hosts, `//`, and schemes) and sends the user back there after signing in.
 If `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing and no
@@ -117,12 +121,14 @@ npm run build          # dist/ (what Pages deploys)
 1. Create the KV namespace and put its id in `wrangler.toml` (`[[kv_namespaces]] binding = "AH_KV"`):
    `wrangler kv namespace create AH_KV`
 2. Create a Pages project connected to this repository: build command `npm run build`, output directory `dist`.
-3. Set the project's environment variables (Settings → Variables, or `wrangler pages secret put NAME`):
+3. Set the project's secrets (Settings → Variables and Secrets, or `wrangler pages secret put NAME`):
    - `AUTH_PASSWORD` — the sign-in password.
    - `AUTH_SECRET` — random, at least 16 characters (`openssl rand -hex 32`).
-   - `PUBLIC_MARKET` (optional) — `true` serves `/api/market/*` without a cookie. It is already `"true"` in
-     `wrangler.toml [vars]`; set another value here to close the market without a code change.
    - `BOT_TOKEN_READ`, `BOT_TOKEN_WRITE` (optional) — Bearer tokens for scripts/agents; see [Bot access](#bot-access).
+
+   `PUBLIC_MARKET` is a non-secret variable managed in `wrangler.toml` under `[vars]` (already `"true"`; Pages treats
+   `wrangler.toml` as the source of truth when `pages_build_output_dir` is set). Change or remove it in `wrangler.toml`
+   and redeploy to close the market.
 4. Publish data: the hourly collector (`wowctl ah sync-blizzard --remote-run`) uploads the 19 keys via the
    KV bulk API; until the first run every market route answers `404 {"error":"not_found"}` and the header pill shows red.
 
@@ -134,6 +140,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
+functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market, admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* columns → null)

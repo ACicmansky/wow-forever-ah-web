@@ -245,7 +245,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
         </span>
         {vendorFloor > 0 && (
           <span className="mkt-legend-item">
-            <span className="mkt-swatch mkt-swatch-dashed" />
+            <span className="mkt-swatch mkt-swatch-dashed" style={{ borderColor: COLOR_FLOOR }} />
             Vendor floor {formatMoney(vendorFloor)}
             {layout && !layout.showFloorLine && (
               <span> ({vendorFloor < layout.yMin ? "below" : "above"} range)</span>

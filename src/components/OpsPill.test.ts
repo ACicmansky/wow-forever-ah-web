@@ -51,12 +51,23 @@ test("a signed-in session also sees the heartbeat, its last error and increment,
   }
 });
 
-test("the pill renders for a stripped public payload (no repo, tag, last_error, or increment)", () => {
-  const { repo: _repo, tag: _tag, last_error: _error, latest_increment: _inc, ...heartbeat } = payload.heartbeat!;
-  const stripped: OpsPayload = { ...payload, heartbeat };
-  const html = renderToStaticMarkup(createElement(OpsPill, { ops: { data: stripped, error: null }, authenticated: false }));
-  expect(html).toContain("8 items");
-  expect(html).not.toContain("popover");
+test("the pill and details render cleanly for a redacted public payload without heartbeat or alert metadata", () => {
+  const publicOnly: OpsPayload = {
+    schema_version: 1,
+    generated_at: payload.generated_at,
+    latest_snapshot_ts: payload.latest_snapshot_ts,
+    houses: payload.houses,
+    item_count: payload.item_count,
+  };
+  const pillHtml = renderToStaticMarkup(createElement(OpsPill, { ops: { data: publicOnly, error: null }, authenticated: false }));
+  expect(pillHtml).toContain("8 items");
+  expect(pillHtml).not.toContain("popover");
+  for (const authenticated of [false, true]) {
+    const detailHtml = renderToStaticMarkup(createElement(OpsDetails, { data: publicOnly, error: null, ageSec: 653, authenticated, now: 1797704027000 }));
+    expect(detailHtml).toContain("eu house 111");
+    expect(detailHtml).not.toContain("Alerts");
+    expect(detailHtml).not.toContain("()");
+  }
 });
 
 test("the reachability error is shown to everyone, signed in or not", () => {

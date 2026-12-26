@@ -24,7 +24,7 @@ export default function App() {
 function Shell() {
   const [session, setSession] = useState<State | null>(null);
   const canBrowse = !!session && (session.authenticated || session.publicMarket);
-  const ops = useOps(canBrowse);
+  const ops = useOps(canBrowse, !!session?.authenticated);
 
   useEffect(() => {
     api.session().then(

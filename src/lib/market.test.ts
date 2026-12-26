@@ -11,6 +11,7 @@ import {
   fetchItemShard,
   filterAndSortCatalog,
   filterBarsByRange,
+  formatCompactDeltaPct,
   formatDeltaPct,
   itemKind,
   shardForItem,
@@ -337,13 +338,21 @@ describe("vendorAhFloor & delta helpers", () => {
     expect(order("best_sell_pct", "asc")).toEqual([1, 3, 2, 4]);
   });
 
-  test("deltaPct and formatDeltaPct handle positive, negative, zero, and null", () => {
+  test("deltaPct, formatDeltaPct, and formatCompactDeltaPct round before choosing sign", () => {
     expect(deltaPct({ low30: 100, median_7d: null })).toBeNull();
     expect(deltaPct({ low30: 100, median_7d: 0 })).toBeNull();
     expect(deltaPct({ low30: 75, median_7d: 100 })).toBeCloseTo(-25, 5);
     expect(formatDeltaPct(-33.24)).toBe("-33.2%");
     expect(formatDeltaPct(9.26)).toBe("+9.3%");
+    expect(formatDeltaPct(0.04)).toBe("0.0%");
     expect(formatDeltaPct(-0.01)).toBe("0.0%");
+    expect(formatCompactDeltaPct(0.4)).toBe("0%");
+    expect(formatCompactDeltaPct(-0.4)).toBe("0%");
+    expect(formatCompactDeltaPct(0)).toBe("0%");
+    expect(formatCompactDeltaPct(0.5)).toBe("+1%");
+    expect(formatCompactDeltaPct(-0.6)).toBe("-1%");
+    expect(formatCompactDeltaPct(-14.2)).toBe("-14%");
+    expect(formatCompactDeltaPct(18.5)).toBe("+19%");
   });
 });
 
@@ -560,6 +569,8 @@ describe("market UI widgets (SSR smoke)", () => {
     expect(multiHtml).not.toContain("NaN");
     expect(multiHtml).toContain("<path");
     expect(multiHtml).toContain("Vendor floor");
+    expect(multiHtml).toContain('class="mkt-swatch mkt-swatch-dashed" style="border-color:#5aa9ff"');
+    expect(multiHtml).toContain('stroke="#5aa9ff"');
   });
 
   test("OrderBookLadder renders empty state and flags bait tiers", () => {

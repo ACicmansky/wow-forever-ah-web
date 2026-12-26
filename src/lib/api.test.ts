@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError, lostSessionRedirect, redirectToLogin, request } from "./api";
+import { fetchOps } from "./useOps";
 
 const unauthorized = () => new Response('{"error":"unauthorized"}', { status: 401 });
 
@@ -46,5 +47,14 @@ describe("401 → /login?next", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"not_found"}', { status: 404 })));
     await expect(request("/api/market/ops")).rejects.toMatchObject({ status: 404 });
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  test("fetchOps reads /api/market/ops when signed out and /api/admin/ops when signed in", async () => {
+    const fetchMock = vi.fn(async () => new Response('{"schema_version":1,"generated_at":0,"latest_snapshot_ts":null,"houses":[],"item_count":0}', { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchOps(false);
+    await fetchOps(true);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/market/ops", undefined);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/admin/ops", undefined);
   });
 });

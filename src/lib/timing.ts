@@ -94,7 +94,7 @@ function pricedPoints(bars: readonly Bar[], timestamps: readonly number[]): Poin
     if (ts === undefined) continue;
     const price = bar[2] > 0 ? bar[2] : bar[1];
     if (!(price > 0)) continue;
-    points.push({ ts, price, day: Math.floor(ts / 86400), hour: Math.floor(ts / 3600) % 24 });
+    points.push({ ts, price, day: Math.floor(ts / 86400), hour: ((Math.floor(ts / 3600) % 24) + 24) % 24 });
   }
   return points;
 }
@@ -142,27 +142,47 @@ export function computeBestTimes(bars: readonly Bar[], timestamps: readonly numb
   return { status: "ok", validBars: points.length, days: new Set(points.map((p) => p.day)).size, overallMed, ...best };
 }
 
-/** Local clock hour of an epoch-seconds timestamp. */
-export const localHour = (ts: number): number => new Date(ts * 1000).getHours();
+const DAY_MINUTES = 24 * 60;
 
-/** Median effective price per local clock hour 00..23 (`hourOf` is injectable for tests; defaults to the viewer's clock). */
-export function hourlyProfile(bars: readonly Bar[], timestamps: readonly number[], hourOf: (ts: number) => number = localHour): HourStat[] {
+function offsetMinutes(ref: Date): number {
+  const offset = -ref.getTimezoneOffset();
+  return offset === 0 ? 0 : offset;
+}
+
+/** Fractional-hour minute offset `0..59` on the viewer's clock at `ref` (e.g. `30` for UTC+5:30 and UTC-3:30). */
+export function localMinuteOffset(ref: Date = new Date()): number {
+  const offset = offsetMinutes(ref);
+  return ((offset % 60) + 60) % 60;
+}
+
+/** Offset-shifted UTC hour `0..23` matching `localWindow(utcHour, ref).startHour`. */
+export function localHour(ts: number, ref: Date = new Date()): number {
+  const utcHour = ((Math.floor(ts / 3600) % 24) + 24) % 24;
+  return (((utcHour + Math.floor(offsetMinutes(ref) / 60)) % 24) + 24) % 24;
+}
+
+/** Median effective price per offset-shifted hour 00..23 (`hourOf` is injectable for tests; defaults to `localHour(ts, ref)`). */
+export function hourlyProfile(
+  bars: readonly Bar[],
+  timestamps: readonly number[],
+  hourOf?: (ts: number) => number,
+  ref: Date = new Date(),
+): HourStat[] {
+  const resolveHour = hourOf ?? ((ts: number) => localHour(ts, ref));
   const points = pricedPoints(bars, timestamps);
   const overallMed = points.length > 0 ? exactMedian(points.map((p) => p.price)) : null;
   const buckets: number[][] = Array.from({ length: 24 }, () => []);
-  for (const p of points) buckets[((hourOf(p.ts) % 24) + 24) % 24]!.push(p.price);
+  for (const p of points) buckets[((resolveHour(p.ts) % 24) + 24) % 24]!.push(p.price);
   return buckets.map((bucket, hour) => {
     const median = bucket.length > 0 ? exactMedian(bucket) : null;
     return { hour, median, pct: median !== null && overallMed !== null ? pctOf(median, overallMed) : null, count: bucket.length };
   });
 }
 
-/** `HH:MM` on the viewer's clock, independent of the locale's separator. */
-function clock(ms: number): string {
-  // Built per call: a formatter captures the default zone when it is created.
-  const parts = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(ms);
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "00";
-  return `${get("hour")}:${get("minute")}`;
+function formatClockMin(minutes: number): string {
+  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const mm = String(minutes % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
 }
 
 export interface LocalWindow {
@@ -171,21 +191,20 @@ export interface LocalWindow {
 }
 
 /**
- * A UTC start hour as a 3-hour window on the viewer's clock, placed on `ref`'s day so the label
- * follows the zone's current DST rule (zones with fractional offsets keep their minutes).
+ * A UTC start hour as a 3-hour window on the viewer's clock using `ref`'s current UTC offset,
+ * so every window stays 3 hours even on DST transition days and fractional-hour zones keep their minutes.
  */
 export function localWindow(utcStartHour: number, ref: Date = new Date()): LocalWindow {
-  const start = new Date(ref);
-  start.setUTCHours(utcStartHour, 0, 0, 0);
-  const end = new Date(start.getTime() + WINDOW_HOURS * 3_600_000);
-  return { label: `${clock(start.getTime())}–${clock(end.getTime())}`, startHour: start.getHours() };
+  const startMin = (((utcStartHour * 60 + offsetMinutes(ref)) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  const endMin = (startMin + WINDOW_HOURS * 60) % DAY_MINUTES;
+  return { label: `${formatClockMin(startMin)}–${formatClockMin(endMin)}`, startHour: Math.floor(startMin / 60) };
 }
 
 /** The viewer's zone as a short offset label: `UTC+1`, `UTC+5:30`, or `UTC`. */
-export function timeZoneLabel(): string {
+export function timeZoneLabel(ref: Date = new Date()): string {
   try {
     const name = new Intl.DateTimeFormat(undefined, { timeZoneName: "shortOffset" })
-      .formatToParts()
+      .formatToParts(ref)
       .find((part) => part.type === "timeZoneName")?.value;
     return name ? name.replace(/^GMT[+-]0$/, "UTC").replace(/^GMT/, "UTC") : "local time";
   } catch {

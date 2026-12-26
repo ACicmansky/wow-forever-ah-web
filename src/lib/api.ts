@@ -2,7 +2,7 @@
  * Thin fetch wrapper for the Pages Functions API. Any 401 outside `/api/auth/*` means the session is
  * gone → `/login?next=<this path and query>`, so signing in lands back where the visitor was.
  */
-import type { OpsPayload } from "../types/ah";
+import type { OpsPayload, PublicOpsPayload } from "../types/ah";
 import { loginPath } from "./router";
 
 export interface Session {
@@ -46,6 +46,6 @@ export const api = {
   session: () => request<Session>("/api/auth/session"),
   login: (password: string) => post<{ ok: true }>("/api/auth/login", { password }),
   logout: () => post<{ ok: true }>("/api/auth/logout"),
-  // Gzipped KV payloads decompress transparently in fetch.
-  ops: () => request<OpsPayload>("/api/market/ops"),
+  ops: () => request<PublicOpsPayload>("/api/market/ops"),
+  adminOps: () => request<OpsPayload>("/api/admin/ops"),
 };

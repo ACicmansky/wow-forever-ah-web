@@ -190,9 +190,48 @@ describe("local time rendering", () => {
     expect(localWindow(3, january).label).toBe("03:00–06:00");
   });
 
-  test("half-hour zones keep their minutes", () => {
-    process.env.TZ = "Asia/Kolkata";
-    expect(localWindow(3, new Date("2026-01-15T12:00:00Z"))).toEqual({ label: "08:30–11:30", startHour: 8 });
+  test("DST transition days keep a 3-hour span matching the reference offset and preserve ringDistance", () => {
+    process.env.TZ = "Europe/Berlin";
+    const springForward = new Date("2026-03-29T12:00:00Z"); // UTC+2
+    expect(timeZoneLabel(springForward)).toBe("UTC+2");
+    expect(localWindow(0, springForward)).toEqual({ label: "02:00–05:00", startHour: 2 });
+
+    const fallBack = new Date("2026-10-25T12:00:00Z"); // UTC+1
+    expect(timeZoneLabel(fallBack)).toBe("UTC+1");
+    expect(localWindow(0, fallBack)).toEqual({ label: "01:00–04:00", startHour: 1 });
+    expect(localWindow(1, fallBack)).toEqual({ label: "02:00–05:00", startHour: 2 });
+    expect(localWindow(3, fallBack)).toEqual({ label: "04:00–07:00", startHour: 4 });
+    expect(ringDistance(localWindow(0, fallBack).startHour, localWindow(3, fallBack).startHour)).toBe(3);
+  });
+
+  test("half-hour zones keep their minutes and hourlyProfile aligns 1:1 with computeBestTimes windows", () => {
+    const ref = new Date("2026-01-15T12:00:00Z");
+    // Snapshots taken at :40 past each UTC hour (03:40–05:40 UTC trough, 15:40–17:40 UTC peak).
+    const timestamps: number[] = [];
+    const bars: Bar[] = [];
+    for (let day = 0; day < 7; day++) {
+      for (let hour = 0; hour < 24; hour++) {
+        timestamps.push((FIRST_DAY + day) * DAY + hour * HOUR + 40 * 60);
+        const price = hour >= 3 && hour <= 5 ? 8_500 : hour >= 15 && hour <= 17 ? 12_500 : 10_000;
+        bars.push([timestamps.length - 1, price, price, price, 10, 1, 0]);
+      }
+    }
+    const times = computeBestTimes(bars, timestamps);
+    expect(times.status).toBe("ok");
+
+    for (const [tz, expectedBuyLabel, expectedBuyStart] of [
+      ["Asia/Kolkata", "08:30–11:30", 8],
+      ["America/St_Johns", "23:30–02:30", 23],
+    ] as const) {
+      process.env.TZ = tz;
+      expect(localWindow(3, ref), tz).toEqual({ label: expectedBuyLabel, startHour: expectedBuyStart });
+      const profile = hourlyProfile(bars, timestamps, undefined, ref);
+      const troughStart = localWindow(3, ref).startHour;
+      for (const offset of [0, 1, 2]) {
+        expect(profile[(troughStart + offset) % 24]!.median, `${tz} +${offset}`).toBe(8_500);
+      }
+      expect(profile[(troughStart + 3) % 24]!.median, `${tz} +3`).toBe(10_000);
+    }
   });
 
   test("the zone label reads like UTC+1 / UTC+5:30 / UTC", () => {

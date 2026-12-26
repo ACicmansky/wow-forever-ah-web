@@ -333,3 +333,10 @@ export function formatDeltaPct(pct: number): string {
   if (Object.is(rounded, -0) || rounded === 0) return "0.0%";
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)}%`;
 }
+
+/** Formats signed whole-percent delta (`-14%`, `+19%`, `0%`). */
+export function formatCompactDeltaPct(pct: number): string {
+  const rounded = Math.round(pct);
+  if (rounded === 0) return "0%";
+  return `${rounded > 0 ? "+" : ""}${rounded}%`;
+}

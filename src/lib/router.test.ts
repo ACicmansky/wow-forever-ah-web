@@ -13,6 +13,12 @@ describe("safeNextPath", () => {
     "alerts",
     " /alerts",
     "//evil.example/alerts",
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "/\r/evil.example",
+    "/\u000b/evil.example",
+    "/alerts\u0000",
+    "/alerts\u007f",
     "/\\evil.example",
     "\\\\evil.example",
     "https://evil.example/alerts",
@@ -32,6 +38,7 @@ describe("loginPath", () => {
 
   test("an unsafe next degrades to the bare /login", () => {
     expect(loginPath("//evil.example/alerts")).toBe("/login");
+    expect(loginPath("/\t/evil.example")).toBe("/login");
     expect(loginPath("")).toBe("/login");
   });
 });

@@ -7,7 +7,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { formatDeltaPct } from "../../lib/market";
 import { formatMoney } from "../../lib/money";
-import { computeBestTimes, hourlyProfile, localWindow, timeZoneLabel, type BestTimes, type HourStat, type WindowStat } from "../../lib/timing";
+import { computeBestTimes, hourlyProfile, localMinuteOffset, localWindow, timeZoneLabel, type BestTimes, type HourStat, type WindowStat } from "../../lib/timing";
 import type { Bar, CatalogItem } from "../../types/ah";
 import { Money } from "../Money";
 
@@ -26,16 +26,22 @@ const EMPTY_COPY: Record<Exclude<BestTimes["status"], "ok">, (times: BestTimes) 
   flat: () => "Prices barely move by hour: the cheapest and dearest 3-hour windows are within 3% of the 7-day median.",
 };
 
+const validHour = (hour: number | null | undefined): number | null =>
+  typeof hour === "number" && Number.isInteger(hour) && hour >= 0 && hour < 24 ? hour : null;
+
 export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps) {
   const headingId = useId();
+  const refDate = useMemo(() => new Date(), []);
   const times = useMemo(() => computeBestTimes(bars, timestamps), [bars, timestamps]);
-  const profile = useMemo(() => hourlyProfile(bars, timestamps), [bars, timestamps]);
-  const zone = useMemo(() => timeZoneLabel(), []);
+  const profile = useMemo(() => hourlyProfile(bars, timestamps, undefined, refDate), [bars, timestamps, refDate]);
+  const zone = useMemo(() => timeZoneLabel(refDate), [refDate]);
+  const minuteOffset = localMinuteOffset(refDate);
   const buy = times.status === "ok" ? times.buy : null;
   const sell = times.status === "ok" ? times.sell : null;
-  // Live windows first; otherwise the collector's summary from the catalog row, if it found any.
-  const buyHour = buy?.hour ?? fallback?.best_buy_hour ?? null;
-  const sellHour = sell?.hour ?? fallback?.best_sell_hour ?? null;
+  const buyHour = buy ? buy.hour : validHour(fallback?.best_buy_hour);
+  const sellHour = sell ? sell.hour : validHour(fallback?.best_sell_hour);
+  const buyWin = buyHour !== null && sellHour !== null ? localWindow(buyHour, refDate) : null;
+  const sellWin = buyHour !== null && sellHour !== null ? localWindow(sellHour, refDate) : null;
   const buyPct = buy?.pct ?? fallback?.best_buy_pct ?? null;
   const sellPct = sell?.pct ?? fallback?.best_sell_pct ?? null;
 
@@ -50,7 +56,7 @@ export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps
         </div>
       </div>
 
-      {buyHour === null && sellHour === null ? (
+      {buyWin === null || sellWin === null ? (
         <div className="mkt-state mkt-times-empty">
           <p className="muted">{times.status === "ok" ? "No buy or sell window stands out for this item." : EMPTY_COPY[times.status](times)}</p>
         </div>
@@ -59,7 +65,7 @@ export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps
           <SideCard
             side="buy"
             title="Best Time to Buy"
-            hour={buyHour!}
+            windowLabel={buyWin.label}
             pct={buyPct}
             stat={buy}
             zone={zone}
@@ -67,7 +73,7 @@ export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps
           <SideCard
             side="sell"
             title="Best Time to Sell"
-            hour={sellHour!}
+            windowLabel={sellWin.label}
             pct={sellPct}
             stat={sell}
             zone={zone}
@@ -77,10 +83,18 @@ export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps
         </div>
       )}
 
-      {times.status === "ok" && buy && sell && times.overallMed !== null && (
-        <IntradayStrip profile={profile} overallMed={times.overallMed} buyHour={localWindow(buy.hour).startHour} sellHour={localWindow(sell.hour).startHour} buyLabel={localWindow(buy.hour).label} sellLabel={localWindow(sell.hour).label} />
+      {times.status === "ok" && buyWin && sellWin && times.overallMed !== null && (
+        <IntradayStrip
+          profile={profile}
+          overallMed={times.overallMed}
+          buyHour={buyWin.startHour}
+          sellHour={sellWin.startHour}
+          buyLabel={buyWin.label}
+          sellLabel={sellWin.label}
+          minuteOffset={minuteOffset}
+        />
       )}
-      {times.status !== "ok" && (buyHour !== null || sellHour !== null) && (
+      {times.status !== "ok" && buyWin !== null && sellWin !== null && (
         <p className="muted mkt-times-note">
           Window hours are the collector&rsquo;s summary for this item; the hourly detail is not available here (
           {times.status === "too-few-bars" ? `${times.validBars} bars` : times.status === "too-few-days" ? `${times.days} days` : "flat prices"}
@@ -94,7 +108,7 @@ export function BestTimesCard({ bars, timestamps, fallback }: BestTimesCardProps
 function SideCard({
   side,
   title,
-  hour,
+  windowLabel,
   pct,
   stat,
   zone,
@@ -103,7 +117,7 @@ function SideCard({
 }: {
   side: "buy" | "sell";
   title: string;
-  hour: number;
+  windowLabel: string;
   pct: number | null;
   stat: WindowStat | null;
   zone: string;
@@ -113,7 +127,7 @@ function SideCard({
   return (
     <div className={`mkt-time-card mkt-time-${side}`}>
       <span className="mkt-time-title">{title}</span>
-      <span className="mkt-time-window num">{localWindow(hour).label}</span>
+      <span className="mkt-time-window num">{windowLabel}</span>
       <span className="mkt-time-when">3-hour window · {zone}</span>
       <span className="mkt-time-stats num">
         <span className="mkt-time-price">{stat ? <Money copper={stat.median} /> : "—"}</span>
@@ -175,6 +189,7 @@ function IntradayStrip({
   sellHour,
   buyLabel,
   sellLabel,
+  minuteOffset,
 }: {
   profile: HourStat[];
   overallMed: number;
@@ -182,6 +197,7 @@ function IntradayStrip({
   sellHour: number;
   buyLabel: string;
   sellLabel: string;
+  minuteOffset: number;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -201,6 +217,11 @@ function IntradayStrip({
           ? "mkt-delta mkt-delta-warn"
           : undefined
       : undefined;
+  const slotLabel = (hour: number) => `${pad(hour)}:${pad(minuteOffset)}–${pad((hour + 1) % 24)}:${pad(minuteOffset)}`;
+  const axisLabels =
+    minuteOffset === 0
+      ? ["00", "06", "12", "18", "24"]
+      : ["00", "06", "12", "18", "00"].map((hour) => `${hour}:${pad(minuteOffset)}`);
 
   const pick = (event: PointerEvent<SVGSVGElement>) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -222,9 +243,7 @@ function IntradayStrip({
       <div className="mkt-readout" aria-live="polite">
         {activeHour && activeHour.median !== null ? (
           <>
-            <span className="mkt-readout-time num">
-              {pad(activeHour.hour)}:00–{pad((activeHour.hour + 1) % 24)}:00
-            </span>
+            <span className="mkt-readout-time num">{slotLabel(activeHour.hour)}</span>
             <span className="mkt-readout-pair">
               <span>Median</span>
               <Money copper={activeHour.median} />
@@ -239,9 +258,7 @@ function IntradayStrip({
             </span>
           </>
         ) : activeHour ? (
-          <span className="mkt-readout-time num">
-            {pad(activeHour.hour)}:00–{pad((activeHour.hour + 1) % 24)}:00 · no priced bar in this hour
-          </span>
+          <span className="mkt-readout-time num">{slotLabel(activeHour.hour)} · no priced bar in this hour</span>
         ) : (
           <>
             <span className="mkt-readout-time">Median Low30 by hour</span>
@@ -303,8 +320,8 @@ function IntradayStrip({
         )}
       </svg>
       <div className="mkt-strip-axis num" aria-hidden="true">
-        {["00", "06", "12", "18", "24"].map((label) => (
-          <span key={label}>{label}</span>
+        {axisLabels.map((label, index) => (
+          <span key={index}>{label}</span>
         ))}
       </div>
     </div>

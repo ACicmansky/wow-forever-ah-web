@@ -78,14 +78,23 @@ export function Navigate({ to }: { to: string }) {
 }
 
 const SCHEME = /[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const DUMMY_ORIGIN = "https://example.invalid";
 
 /**
  * The `next` of `/login?next=…`: only a same-origin path with optional query (`/alerts?add=12359`), never
- * `//host`, `/\host`, a backslash, or anything with a URL scheme — anything else is null so the caller
- * falls back to its own default instead of redirecting off-site.
+ * `//host`, `/\host`, a backslash, control characters, or anything with a URL scheme — anything else is null
+ * so the caller falls back to its own default instead of redirecting off-site.
  */
 export function safeNextPath(raw: string | null | undefined): string | null {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || SCHEME.test(raw)) return null;
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || CONTROL_CHARS.test(raw) || SCHEME.test(raw)) {
+    return null;
+  }
+  try {
+    if (new URL(raw, DUMMY_ORIGIN).origin !== DUMMY_ORIGIN) return null;
+  } catch {
+    return null;
+  }
   return raw;
 }
 

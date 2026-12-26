@@ -2,21 +2,106 @@ import { expect, test } from "vitest";
 import { onRequestGet as ops } from "../functions/api/market/ops";
 import { onRequestGet as catalog } from "../functions/api/market/catalog";
 import { onRequestGet as shard } from "../functions/api/market/items/[shard]";
+import { onRequestGet as adminOps } from "../functions/api/admin/ops";
 import { onRequestGet as candidates } from "../functions/api/admin/alert-candidates";
 import { onRequestGet as config } from "../functions/api/admin/config";
 import { ctx, testEnv } from "./ctx";
 
 const GZ = new TextEncoder().encode("gzip-bytes").buffer as ArrayBuffer;
 const CONFIG = '{"version":3,"updated_at":1797700000,"enabled":true}';
+const FULL_OPS = {
+  schema_version: 1,
+  generated_at: "2026-12-19T18:44:55Z",
+  latest_snapshot_ts: 1797703374,
+  houses: [
+    { source: "blizzard_api_house", region: "eu", ruleset_id: 1, house_id: 111, snapshot_id: 1091, last_modified_ts: 1797703373 },
+  ],
+  item_count: 8,
+  heartbeat: {
+    format_version: 1,
+    repo: "private/collector-repo",
+    tag: "ah-data",
+    last_run_ts: 1797703830,
+    last_run_iso: "2026-12-19T18:10:30Z",
+    last_new_snapshot_ts: 1797703374,
+    last_new_snapshot_iso: "2026-12-19T18:02:54Z",
+    last_modified_ts: 1797703374,
+    status: "stored",
+    consecutive_misses: 0,
+    consecutive_errors: 1,
+    last_error: "secret token expired",
+    latest_increment: "inc-20261219-1802.json.gz",
+    release_asset_count: 31,
+    compacted_days: [],
+    alerts_status: "suppressed",
+  },
+  alerts_status: "dry_run",
+  config_version: 4,
+  config_source: "kv",
+  extra_internal: "never-leak",
+};
 
-test("ops / catalog / items stream the stored gzip bytes untouched", async () => {
-  const env = testEnv({ ops: GZ, catalog: GZ, "items:15": GZ });
-  const responses = [await ops(ctx(env)), await catalog(ctx(env)), await shard(ctx(env, { params: { shard: "15" } }))];
-  for (const res of responses) {
+async function gzipJson(value: unknown): Promise<ArrayBuffer> {
+  const stream = new Response(JSON.stringify(value)).body!.pipeThrough(new CompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+const OPS_GZ = await gzipJson(FULL_OPS);
+
+test("catalog / items / admin ops / alert-candidates stream the stored gzip bytes untouched", async () => {
+  const env = testEnv({ ops: OPS_GZ, catalog: GZ, "items:15": GZ, alert_candidates: GZ });
+  const cases: [Response, ArrayBuffer][] = [
+    [await catalog(ctx(env)), GZ],
+    [await shard(ctx(env, { params: { shard: "15" } })), GZ],
+    [await candidates(ctx(env)), GZ],
+    [await adminOps(ctx(env)), OPS_GZ],
+  ];
+  for (const [res, expected] of cases) {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/json");
     expect(res.headers.get("Content-Encoding")).toBe("gzip");
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(GZ));
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(expected));
+  }
+});
+
+test("GET /api/market/ops redacts KV ops to only public freshness fields on the wire", async () => {
+  const env = testEnv({ ops: OPS_GZ }, { PUBLIC_MARKET: "true" });
+  const res = await ops(ctx(env));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Type")).toBe("application/json");
+  expect(res.headers.get("Content-Encoding")).toBeNull();
+  const raw = await res.text();
+  for (const leaked of [
+    "heartbeat",
+    "private/collector-repo",
+    "ah-data",
+    "secret token expired",
+    "inc-20261219-1802.json.gz",
+    "alerts_status",
+    "config_version",
+    "config_source",
+    "extra_internal",
+    "never-leak",
+  ]) {
+    expect(raw, leaked).not.toContain(leaked);
+  }
+  const body = JSON.parse(raw) as Record<string, unknown>;
+  expect(Object.keys(body).sort()).toEqual(["generated_at", "houses", "item_count", "latest_snapshot_ts", "schema_version"]);
+  expect(body).toEqual({
+    schema_version: 1,
+    generated_at: FULL_OPS.generated_at,
+    latest_snapshot_ts: FULL_OPS.latest_snapshot_ts,
+    houses: FULL_OPS.houses,
+    item_count: FULL_OPS.item_count,
+  });
+});
+
+test("GET /api/market/ops fails closed with 502 no-store on corrupt gzip or malformed ops payload", async () => {
+  for (const bad of [GZ, await gzipJson({ schema_version: 2 }), await gzipJson("not-an-object")]) {
+    const res = await ops(ctx(testEnv({ ops: bad }, { PUBLIC_MARKET: "true" })));
+    expect(res.status).toBe(502);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ error: "invalid_ops_payload" });
   }
 });
 
@@ -34,7 +119,7 @@ test("every valid shard 0..15 maps to its own KV key; invalid shards are 400", a
 
 test("a KV key that is not populated yet is a clean 404 JSON", async () => {
   const env = testEnv();
-  const responses = [await ops(ctx(env)), await catalog(ctx(env)), await shard(ctx(env, { params: { shard: "0" } }))];
+  const responses = [await ops(ctx(env)), await adminOps(ctx(env)), await catalog(ctx(env)), await shard(ctx(env, { params: { shard: "0" } }))];
   for (const res of responses) {
     expect(res.status).toBe(404);
     expect(res.headers.get("Content-Encoding")).toBeNull();
@@ -43,9 +128,14 @@ test("a KV key that is not populated yet is a clean 404 JSON", async () => {
 });
 
 test("market Cache-Control follows PUBLIC_MARKET; admin routes are never cached", async () => {
-  expect((await ops(ctx(testEnv({ ops: GZ })))).headers.get("Cache-Control")).toBe("private, max-age=60");
-  const open = testEnv({ ops: GZ, alert_candidates: GZ, "config:alerts": CONFIG }, { PUBLIC_MARKET: "true" });
+  expect((await ops(ctx(testEnv({ ops: OPS_GZ })))).headers.get("Cache-Control")).toBe("private, max-age=60");
+  const open = testEnv({ ops: OPS_GZ, catalog: GZ, alert_candidates: GZ, "config:alerts": CONFIG }, { PUBLIC_MARKET: "true" });
   expect((await ops(ctx(open))).headers.get("Cache-Control")).toBe("public, max-age=60");
+  expect((await catalog(ctx(open))).headers.get("Cache-Control")).toBe("public, max-age=60");
+
+  const fullOps = await adminOps(ctx(open));
+  expect(fullOps.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(fullOps.headers.get("Content-Encoding")).toBe("gzip");
 
   const gz = await candidates(ctx(open));
   expect(gz.headers.get("Cache-Control")).toBe("no-store");

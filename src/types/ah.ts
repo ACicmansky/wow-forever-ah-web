@@ -26,7 +26,6 @@ export interface OpsHouse {
 export interface OpsHeartbeat {
   format_version: number;
   _asset_updated_at?: string;
-  /** Optional: the exporter strips internals from the public ops payload when PUBLIC_MARKET=true. */
   repo?: string;
   tag?: string;
   last_run_ts: number;
@@ -44,16 +43,19 @@ export interface OpsHeartbeat {
   alerts_status: string | null;
 }
 
-export interface OpsPayload {
+export interface PublicOpsPayload {
   schema_version: 1;
   generated_at: GeneratedAt;
   latest_snapshot_ts: number | null;
   houses: OpsHouse[];
   item_count: number;
-  heartbeat: OpsHeartbeat | null;
-  alerts_status: string | null;
-  config_version: number | null;
-  config_source: string; // "file" | "kv"
+}
+
+export interface OpsPayload extends PublicOpsPayload {
+  heartbeat?: OpsHeartbeat | null;
+  alerts_status?: string | null;
+  config_version?: number | null;
+  config_source?: string; // "file" | "kv"
 }
 
 export const CATALOG_COLS = [

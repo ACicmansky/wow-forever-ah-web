@@ -7,6 +7,7 @@ import {
   deltaPct,
   fetchCatalog,
   filterAndSortCatalog,
+  formatCompactDeltaPct,
   formatDeltaPct,
   formatRate,
   itemDisplayName,
@@ -89,15 +90,14 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-const compactPct = (pct: number): string => `${pct > 0 ? "+" : ""}${Math.round(pct)}%`;
-
 /** A Best Buy / Best Sell cell: the 3-hour window on the viewer's clock plus its delta vs the 7d median, or `—`. */
 function TimingCell({ hour, pct, side, windowLabels }: { hour: number | null; pct: number | null; side: "buy" | "sell"; windowLabels: readonly string[] }) {
-  if (hour === null || pct === null) return <span className="muted">—</span>;
+  const label = hour !== null && Number.isInteger(hour) ? windowLabels[hour] : undefined;
+  if (label === undefined || pct === null) return <span className="muted">—</span>;
   return (
-    <span className={`mkt-timing mkt-timing-${side}`} title={`${windowLabels[hour]} local time (UTC start ${hour}:00) · ${pct > 0 ? "+" : ""}${pct.toFixed(1)}% vs 7d median`}>
-      <span className="num">{windowLabels[hour]}</span>
-      <span className="mkt-timing-pct num">{compactPct(pct)}</span>
+    <span className={`mkt-timing mkt-timing-${side}`} title={`${label} local time (UTC start ${hour}:00) · ${formatDeltaPct(pct)} vs 7d median`}>
+      <span className="num">{label}</span>
+      <span className="mkt-timing-pct num">{formatCompactDeltaPct(pct)}</span>
     </span>
   );
 }
@@ -110,8 +110,13 @@ export function Market() {
   const [page, setPage] = useState<number>(() => savedPage);
   const [reloadTick, setReloadTick] = useState(0);
   // The 24 possible windows on the viewer's clock; the zone does not change while the page is open.
-  const windowLabels = useMemo(() => Array.from({ length: 24 }, (_, hour) => localWindow(hour).label), []);
-  const zone = useMemo(() => timeZoneLabel(), []);
+  const { windowLabels, zone } = useMemo(() => {
+    const ref = new Date();
+    return {
+      windowLabels: Array.from({ length: 24 }, (_, hour) => localWindow(hour, ref).label),
+      zone: timeZoneLabel(ref),
+    };
+  }, []);
 
   useEffect(() => {
     savedQuery = query;

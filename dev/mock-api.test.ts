@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { expect, test, vi } from "vitest";
 import type { ViteDevServer } from "vite";
+import { analyzeOrderBook } from "../src/lib/market";
 import { mockApi } from "./mock-api";
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void | Promise<void>;
@@ -69,16 +70,46 @@ async function middlewareWithPublicMarket(value: string | undefined): Promise<Mi
   return handler;
 }
 
-test("DEV_PUBLIC_MARKET unset: the market is open like production — /api/market/* is 200 and public, /api/admin/* still 401", async () => {
+test("DEV_PUBLIC_MARKET unset: the market is open like production — /api/market/ops is redacted, /api/admin/* still 401", async () => {
   const handler = await middlewareWithPublicMarket(undefined);
   const ops = await request(handler, "GET", "/api/market/ops");
   expect(ops.status).toBe(200);
   expect(ops.headers["Cache-Control"]).toBe("public, max-age=60");
+  const publicOps = JSON.parse(ops.body) as Record<string, unknown>;
+  expect(Object.keys(publicOps).sort()).toEqual(["generated_at", "houses", "item_count", "latest_snapshot_ts", "schema_version"]);
+  for (const leaked of ["heartbeat", "alerts_status", "config_version", "config_source", "wow-forever-config", "inc-"]) {
+    expect(ops.body, leaked).not.toContain(leaked);
+  }
   expect((await request(handler, "GET", "/api/market/items/0")).status).toBe(200);
-  const admin = await request(handler, "GET", "/api/admin/config");
-  expect(admin.status).toBe(401);
-  expect(JSON.parse(admin.body)).toEqual({ error: "unauthorized" });
+  expect((await request(handler, "GET", "/api/market/alert-candidates")).status).toBe(404);
+  for (const path of ["/api/admin/config", "/api/admin/ops"]) {
+    const admin = await request(handler, "GET", path);
+    expect(admin.status, path).toBe(401);
+    expect(JSON.parse(admin.body)).toEqual({ error: "unauthorized" });
+  }
+  const fullOps = await request(handler, "GET", "/api/admin/ops", "", { cookie: "ah_session=dev" });
+  expect(fullOps.status).toBe(200);
+  expect(fullOps.headers["Cache-Control"]).toBe("private, no-store");
+  expect(JSON.parse(fullOps.body)).toMatchObject({ heartbeat: { status: "stored" }, alerts_status: "dry_run", config_version: 1, config_source: "file" });
   expect(JSON.parse((await request(handler, "GET", "/api/auth/session")).body)).toEqual({ authenticated: false, publicMarket: true });
+});
+
+test("mock /api/market/items/9 serves item 25 with strictly positive order-book quantities", async () => {
+  const handler = mockMiddleware();
+  const res = await request(handler, "GET", "/api/market/items/9");
+  expect(res.status).toBe(200);
+  const shard = JSON.parse(res.body) as { books: Record<string, [number, number][]> };
+  const tiers = shard.books["25"]!;
+  expect(tiers.length).toBeGreaterThan(0);
+  const analyzed = analyzeOrderBook(tiers, 1000);
+  for (let i = 0; i < analyzed.length; i++) {
+    expect(analyzed[i]!.qty).toBeGreaterThan(0);
+    if (i > 0) {
+      expect(analyzed[i]!.cumQty).toBeGreaterThan(analyzed[i - 1]!.cumQty);
+      expect(analyzed[i]!.cumCost).toBeGreaterThan(analyzed[i - 1]!.cumCost);
+    }
+  }
+  expect(analyzed.at(-1)!.cumQty).toBe(9);
 });
 
 test("DEV_PUBLIC_MARKET=false: private like a deployment without PUBLIC_MARKET — the market needs the cookie", async () => {
