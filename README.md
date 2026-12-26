@@ -3,7 +3,7 @@
 WoW Forever Auction House market browser (public by default) with password-protected phone alert rules,
 deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 
-- **Frontend:** Vite + React + TypeScript, a ~50-line History-API router, custom WoW Forever CSS (obsidian & gold,
+- **Frontend:** Vite + React + TypeScript, a minimal History-API router, custom WoW Forever CSS (obsidian & gold,
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
   `catalog`, `items:0`…`items:15`, and the gzipped admin keys are streamed straight from KV untouched (no
@@ -35,7 +35,7 @@ password. Remove the variable (or set it to anything else) in `wrangler.toml` an
 `GET /api/admin/ops` (`Cache-Control: private, no-store`); the header pill shows collector status, last error,
 latest increment, and alert config version/source only while signed in.
 Unauthenticated API calls get `401` JSON; the client turns a `401` into a redirect to `/login?next=<same-origin path>`
-(`safeNextPath` rejects other hosts, `//`, and schemes) and sends the user back there after signing in.
+(`safeNextPath` rejects other hosts, `//`, backslashes, control characters, and schemes) and sends the user back there after signing in.
 If `AUTH_PASSWORD` or a 16+ character `AUTH_SECRET` is missing and no
 usable Bearer token is configured, every gated route answers `503` (auth never silently turns off).
 
@@ -45,11 +45,11 @@ Sessions are `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` cookies (`Secure`
 ## Best Time to Buy & Sell
 
 Each item gets two 3-hour windows in the **viewer's local time**: the hourly Low30 trough (buy) and peak (sell).
-`src/lib/timing.ts` mirrors the exporter (`ah_web_export.py`): bucket the trailing 7 days of hourly bars by UTC
-hour, call an hour usable only with ≥ 4 bars over ≥ 2 distinct days, take the exact median of each window of three
-consecutive hours (`low30 > 0 ? low30 : min` as the effective price), and pick the buy/sell pair with the largest
-`sell − buy` whose windows are at least 3 hours apart on the 24-hour ring. The pair must span ≥ 3 % of the overall
-median (and the item needs ≥ 24 bars over ≥ 3 days), otherwise the item reports no timing.
+`src/lib/timing.ts` mirrors the exporter (`ah_web_export.py`): group the trailing 7 days of hourly bars
+(`low30 > 0 ? low30 : min` as the effective price) into all 24 three-hour UTC windows, keep windows with ≥ 4 bars
+across ≥ 2 distinct UTC days, take the exact median of the priced bars in each window, and pick the buy/sell pair
+with the largest `sell − buy` whose windows are at least 3 hours apart on the 24-hour ring. The pair must span ≥ 3 %
+of the overall median (and the item needs ≥ 24 bars over ≥ 3 UTC days), otherwise the item reports no timing.
 
 - **Market** — sortable **Best Buy** (most negative % first) and **Best Sell** (most positive % first) columns; items
   without timing sort last.
@@ -112,7 +112,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes, config write, alert rules, market, money, mock API
+npm test               # vitest: middleware/auth, KV routes, config write, alert rules, market, timing, UI, router/API, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -151,11 +151,11 @@ src/lib/market.ts                cached catalog/shard fetches, shardForItem, fil
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
 src/lib/router.tsx               minimal History-API router + safeNextPath/loginPath
 src/components/OpsPill.tsx       collector freshness pill + details popover (internals only when signed in)
-src/components/Money.tsx        copper as gold/silver/copper-tinted spans
-src/components/AhCrest.tsx      the Auction House crest (matches public/favicon.svg)
+src/components/Money.tsx         copper as gold/silver/copper-tinted spans
+src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
 src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip)
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
-src/pages/                       Market, ItemDetail (Segment 3: catalog browser, 7d chart, vendor floor, order book), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
+src/pages/                       Market, ItemDetail (Segment 3: catalog browser, 7d chart, vendor floor, order book, best times), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```

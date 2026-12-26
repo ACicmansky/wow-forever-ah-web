@@ -35,9 +35,9 @@ export interface BestTimes {
   sell: WindowStat | null;
 }
 
-/** One local clock hour of the 24-hour intraday profile; `median` / `pct` are null when no bar lands in it. */
+/** One offset-shifted hour slot of the 24-hour intraday profile; `median` / `pct` are null when no bar lands in it. */
 export interface HourStat {
-  hour: number; // local 0..23
+  hour: number; // 0..23, matching `localWindow(utcHour, ref).startHour`
   median: number | null;
   pct: number | null;
   count: number;

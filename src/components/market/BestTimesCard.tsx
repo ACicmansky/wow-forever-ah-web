@@ -171,7 +171,7 @@ const COLOR_BUY = "#3ddc84";
 const COLOR_SELL = "#f5c85b";
 const COLOR_MED = "#a99b84";
 
-/** `12g`, `14.9g`, or the full `16g 05s` under a gold. */
+/** `12g`, `14.9g`, or full `formatMoney` (e.g. `18s 50c`) under a gold. */
 function axisMoney(copper: number): string {
   if (copper < 10000) return formatMoney(copper);
   const gold = copper / 10000;

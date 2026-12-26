@@ -1,4 +1,4 @@
-/** Deep-linkable item detail view: KPIs, vendor floor, 7-day chart, order book, watchlist handoff. */
+/** Deep-linkable item detail view: KPIs, best times, vendor floor, 7-day chart, order book, watchlist handoff. */
 import { useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 import {
