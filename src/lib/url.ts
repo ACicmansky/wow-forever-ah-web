@@ -5,6 +5,7 @@
  * back to its default instead of failing.
  */
 import {
+  CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
   DEFAULT_SORT_DIR,
   SORT_LABELS,
@@ -21,7 +22,7 @@ import {
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const DEMANDS: readonly CatalogDemandFilter[] = ["all", "HIGH", "MED+"];
-const QUALITIES = new Set(["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "HEIRLOOM"]);
+const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
 const RANGES: readonly ChartRange[] = ["24h", "3d", "7d"];
 const DIRECTIONS: readonly SortDir[] = ["asc", "desc"];
 const MARKET_KEYS = new Set(["q", "kind", "demand", "quality", "random", "starred", "preset", "sort", "dir", "page"]);
@@ -98,6 +99,11 @@ export function withParam(search: string, key: string, value: string | null): st
 /** The Item Detail chart range in the URL (`?range=24h`); the default `7d` when absent or invalid. */
 export function parseChartRange(search: string): ChartRange {
   return one(new URLSearchParams(search), "range", RANGES, "7d");
+}
+
+/** `path` with `?range=` updated (`7d` is the default and omitted); other parameters are kept. */
+export function chartRangePath(path: string, search: string, range: ChartRange): string {
+  return `${path || "/"}${withParam(search, "range", range === "7d" ? null : range)}`;
 }
 
 /** `/deals` or `/deals?tab=<tab>`; the default tab needs no parameter. */

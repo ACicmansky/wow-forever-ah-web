@@ -69,12 +69,12 @@ A key that is not published yet is always `404 {"error":"not_found","key":"<key>
 
 ## Price verdicts & the 24-hour median
 
-Every item carries a plain-English verdict, a 1:1 port of the in-game addon's `VerdictFor`
+Every item carries a plain-English verdict using the in-game addon's `VerdictFor` median thresholds
 (`ForeverAHTooltip.lua`, `src/lib/verdict.ts`) on the going price (`low30`, else `min_price`):
 
 | Verdict | Rule |
 | --- | --- |
-| **INSTANT BUY** | priced under the risk-free vendor floor `floor(sell_price / 0.95)` — vendoring pays more than the listing, whatever the median says |
+| **INSTANT BUY** | priced below vendor `sell_price` (`price < sell_price`) — vendoring pays more than the listing, whatever the median says |
 | **GREAT BUY** | ≤ −15 % vs the 7-day median |
 | **GOOD BUY** | ≤ −8 % |
 | **FAIR** | < +8 % |
@@ -101,7 +101,7 @@ Four preset buttons above the filters are gated so low-volume 1c junk never tops
 | Preset | Gate | Ranking |
 | --- | --- | --- |
 | **Top Drops** | MED+ demand, at least one confident sale | biggest discount vs the 7-day median (`vs 7d` ascending) |
-| **Instant Buys** | priced under the vendor AH floor (`ceil(sell_price / 0.95)`) with a vendor margin — no demand gate, vendoring is instant | vendor profit (`sell_price − price`) descending |
+| **Instant Buys** | priced below vendor `sell_price` (`price < sell_price`) — no demand gate, vendoring is instant | vendor profit (`sell_price − price`) descending |
 | **Sell Window Now** | MED+ demand and the item's best 3-hour UTC sell window covers the current hour (wraps midnight, e.g. 22:00–01:00) | best-sell premium descending |
 | **High-Demand Movers** | HIGH demand confidence only | biggest absolute move vs the 7-day median, either direction |
 

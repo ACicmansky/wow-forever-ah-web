@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
-import { catalogIconBaseUrl, fetchDeals, formatCompactDeltaPct, formatRate } from "../lib/market";
+import { catalogIconBaseUrl, fetchDeals, formatCompactDeltaPct, formatRate, itemDisplayName } from "../lib/market";
 import { localWindow, timeZoneLabel } from "../lib/timing";
 import { formatAge } from "../lib/useOps";
 import { DEALS_TABS, dealsPath, parseDealsTab } from "../lib/url";
@@ -27,8 +27,11 @@ const TAB_LABELS: Record<DealsTab, string> = { buy_resell: "Buy & Resell", disen
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 const qualityClass = (quality: string | null): string => `mkt-q-${quality ? quality.toUpperCase() : "UNKNOWN"}`;
-const dealName = (deal: { name: string | null; item_id?: number }): string => (deal.name && deal.name.trim() ? deal.name : `Item #${deal.item_id ?? "?"}`);
-const pct = (value: number): string => `${value > 0 ? "+" : ""}${Number(value.toFixed(1))}%`;
+function pct(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  if (rounded === 0) return "0%";
+  return `${rounded > 0 ? "+" : ""}${Number(rounded.toFixed(1))}%`;
+}
 
 export function Deals() {
   const { search, navigate } = useRouter();
@@ -165,7 +168,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                       <div className="mkt-item-cell">
                         <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
                         <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {dealName(deal)}
+                          {itemDisplayName(deal)}
                         </Link>
                       </div>
                     </td>
@@ -221,7 +224,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                       <div className="mkt-item-cell">
                         <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
                         <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {dealName(deal)}
+                          {itemDisplayName(deal)}
                         </Link>
                         <span className="mkt-badge mkt-meta-badge num">ilvl {deal.item_level}</span>
                       </div>
@@ -236,7 +239,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                         <ul className="mkt-deals-mat-list num">
                           {deal.mats.map((mat) => (
                             <li key={mat.item_id}>
-                              <Link to={`/item/${mat.item_id}`}>{mat.name && mat.name.trim() ? mat.name : `Item #${mat.item_id}`}</Link>
+                              <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
                               <span className="muted">
                                 {Math.round(mat.chance * 100)}% × {Number(mat.avg_qty.toFixed(2))} × <Money copper={mat.unit_price} />
                               </span>
@@ -279,7 +282,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                       <div className="mkt-item-cell">
                         <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
                         <Link to={`/item/${deal.output_item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {dealName(deal)}
+                          {itemDisplayName({ item_id: deal.output_item_id, name: deal.name })}
                         </Link>
                         {deal.profession && <span className="mkt-badge mkt-kind-ITM">{deal.profession}</span>}
                       </div>
@@ -301,7 +304,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                         <ul className="mkt-deals-mat-list num">
                           {deal.mats.map((mat) => (
                             <li key={mat.item_id}>
-                              <Link to={`/item/${mat.item_id}`}>{mat.name && mat.name.trim() ? mat.name : `Item #${mat.item_id}`}</Link>
+                              <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
                               <span className="muted">
                                 {mat.qty} × <Money copper={mat.unit_price} />
                               </span>

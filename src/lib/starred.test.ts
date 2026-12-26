@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { STARRED_KEY, isStarred, readStarred, toggleStarred, writeStarred } from "./starred";
+import { STARRED_KEY, clearStarredFallback, isStarred, readStarred, toggleStarred, writeStarred } from "./starred";
 
 /** A minimal in-memory `Storage` whose `setItem` can be told to refuse (quota). */
 class MemoryStorage implements Storage {
@@ -29,7 +29,10 @@ class MemoryStorage implements Storage {
 const stored = (storage: MemoryStorage) => storage.map.get(STARRED_KEY);
 
 describe("starred items (localStorage)", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearStarredFallback();
+  });
 
   test("nothing stored is an empty list; stars persist as a JSON array of IDs under faht_web_starred_v1", () => {
     const storage = new MemoryStorage();
@@ -66,16 +69,28 @@ describe("starred items (localStorage)", () => {
     expect(stored(storage)).toBe("[7]");
   });
 
-  test("a full quota (setItem throws) still toggles in memory and reports the failed write", () => {
+  test("a full quota (setItem throws) maintains consistent in-memory state across toggles and reads", () => {
     const storage = new MemoryStorage();
     storage.map.set(STARRED_KEY, "[13468]");
     storage.refuse = true;
+    expect(toggleStarred(12359, storage)).toEqual([13468, 12359]);
+    expect(readStarred(storage)).toEqual([13468, 12359]);
+    expect(isStarred(12359, storage)).toBe(true);
+    expect(toggleStarred(15872, storage)).toEqual([13468, 12359, 15872]);
+    expect(toggleStarred(12359, storage)).toEqual([13468, 15872]);
+    expect(isStarred(12359, storage)).toBe(false);
+    expect(toggleStarred(13468, storage)).toEqual([15872]);
+    expect(stored(storage)).toBe("[13468]");
     expect(writeStarred([1], storage)).toBe(false);
-    expect(toggleStarred(12359, storage)).toEqual([13468, 12359]); // the caller keeps this list for its state
-    expect(stored(storage)).toBe("[13468]"); // storage itself is untouched
+    expect(readStarred(storage)).toEqual([1]);
+    storage.refuse = false;
+    expect(writeStarred([7], storage)).toBe(true);
+    expect(stored(storage)).toBe("[7]");
+    storage.map.set(STARRED_KEY, "[7,9]");
+    expect(readStarred(storage)).toEqual([7, 9]);
   });
 
-  test("a storage whose reads throw (locked-down context) is treated as empty", () => {
+  test("a storage whose reads and writes throw (locked-down context) starts empty and toggles in memory", () => {
     const hostile: Storage = {
       get length(): number {
         throw new Error("SecurityError");
@@ -94,18 +109,29 @@ describe("starred items (localStorage)", () => {
     };
     expect(readStarred(hostile)).toEqual([]);
     expect(isStarred(1, hostile)).toBe(false);
-    expect(writeStarred([1], hostile)).toBe(false);
     expect(toggleStarred(1, hostile)).toEqual([1]);
+    expect(isStarred(1, hostile)).toBe(true);
+    expect(toggleStarred(2, hostile)).toEqual([1, 2]);
+    expect(toggleStarred(1, hostile)).toEqual([2]);
+    expect(writeStarred([9], hostile)).toBe(false);
+    expect(readStarred(hostile)).toEqual([9]);
   });
 
-  test("no storage at all (SSR, null, or no window) is empty and never writes", () => {
+  test("no storage at all (SSR, null, or no window) starts empty, never throws, and keeps session toggles in memory", () => {
     expect(readStarred(null)).toEqual([]);
-    expect(writeStarred([1], null)).toBe(false);
     expect(toggleStarred(1, null)).toEqual([1]);
+    expect(isStarred(1, null)).toBe(true);
+    expect(toggleStarred(2, null)).toEqual([1, 2]);
+    expect(toggleStarred(1, null)).toEqual([2]);
+    expect(writeStarred([5], null)).toBe(false);
+    expect(readStarred(null)).toEqual([5]);
+    clearStarredFallback();
     vi.stubGlobal("window", undefined);
-    expect(readStarred()).toEqual([]); // resolves the default storage itself: nothing here
+    expect(readStarred()).toEqual([]);
     vi.stubGlobal("window", {});
-    expect(isStarred(1)).toBe(false); // a window without localStorage
+    expect(isStarred(1)).toBe(false);
+    expect(toggleStarred(1)).toEqual([1]);
+    expect(isStarred(1)).toBe(true);
   });
 
   test("the default storage is the browser's localStorage, even when merely accessing it throws", () => {
@@ -124,5 +150,8 @@ describe("starred items (localStorage)", () => {
     );
     expect(readStarred()).toEqual([]);
     expect(toggleStarred(1)).toEqual([1]);
+    expect(isStarred(1)).toBe(true);
+    expect(toggleStarred(2)).toEqual([1, 2]);
+    expect(toggleStarred(1)).toEqual([2]);
   });
 });

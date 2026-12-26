@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { filterAndSortCatalog, vendorAhFloor } from "./market";
+import { DEFAULT_CATALOG_QUERY, applyPreset, filterAndSortCatalog } from "./market";
 import type { CatalogItem } from "../types/ah";
 import {
   VERDICT_ORDER,
@@ -9,7 +9,6 @@ import {
   verdictFor,
   verdictForItem,
   verdictPct,
-  vendorInstantBuyCeiling,
 } from "./verdict";
 
 const item = (overrides: Partial<Pick<CatalogItem, "low30" | "min_price" | "median_7d" | "sell_price">>): Pick<CatalogItem, "low30" | "min_price" | "median_7d" | "sell_price"> => ({
@@ -37,13 +36,13 @@ describe("verdictFor — the ForeverAHTooltip thresholds, 1:1", () => {
     expect(verdictFor(price, 1000, 0)).toBe(expected);
   });
 
-  test("the vendor floor outranks the median: under floor(sell / 0.95) is INSTANT BUY whatever the median says", () => {
-    expect(verdictFor(19, 10, 19)).toBe("INSTANT BUY"); // above the median, still instant
-    expect(verdictFor(19, null, 19)).toBe("INSTANT BUY"); // needs no 7d baseline at all
-    expect(verdictFor(20, 10, 19)).toBe("OVERPRICED"); // floor(19 / 0.95) = 20 is not under the floor
-    expect(verdictFor(20, 20, 20)).toBe("INSTANT BUY"); // floor(20 / 0.95) = 21
-    expect(verdictFor(21, 21, 20)).toBe("FAIR");
-    expect(verdictFor(104, 1000, 100)).toBe("INSTANT BUY"); // floor(100 / 0.95) = 105
+  test("vendor flips outrank the median: strictly below sell_price is INSTANT BUY whatever the median says", () => {
+    expect(verdictFor(18, 10, 19)).toBe("INSTANT BUY"); // above the median, still a 1c vendor profit
+    expect(verdictFor(99, null, 100)).toBe("INSTANT BUY"); // needs no 7d baseline at all
+    expect(verdictFor(19, 10, 19)).toBe("OVERPRICED"); // break-even at vendor price: not profitable
+    expect(verdictFor(100, 100, 100)).toBe("FAIR"); // sell_price === price: 0c profit
+    expect(verdictFor(104, 1000, 100)).toBe("GREAT BUY"); // buying at 104c and vendoring for 100c loses 4c
+    expect(verdictFor(104, 104, 100)).toBe("FAIR");
     expect(verdictFor(105, 105, 100)).toBe("FAIR");
   });
 
@@ -55,12 +54,41 @@ describe("verdictFor — the ForeverAHTooltip thresholds, 1:1", () => {
     expect(verdictFor(-5, 1000, 0)).toBeNull();
   });
 
-  test("vendorInstantBuyCeiling is the addon's floor(sell / 0.95) without float drift, beside the web's ceil floor", () => {
-    for (const [sell, floor] of [[19, 20], [38, 40], [57, 60], [20, 21], [100, 105], [7, 7], [1, 1], [0, 0], [-3, 0], [Number.NaN, 0]] as const) {
-      expect(vendorInstantBuyCeiling(sell), String(sell)).toBe(floor);
-    }
-    expect(Math.floor(19 / 0.95)).toBe(20); // the addon's own expression agrees on multiples of 19 …
-    expect(vendorAhFloor(20)).toBe(22); // … while the web's vendorAhFloor is the (one-copper-stricter) ceil
+  test("INSTANT BUY verdict and the Instant Buys preset match the exact same items across the vendor boundary", () => {
+    const row = (id: number, low30: number): CatalogItem =>
+      ({
+        item_id: id,
+        name: `Item ${id}`,
+        quality: "COMMON",
+        class_id: 7,
+        subclass_id: 0,
+        sell_price: 100,
+        item_level: 0,
+        required_level: 0,
+        is_stackable: 1,
+        is_equippable: 0,
+        house_id: 0,
+        min_price: low30,
+        low30,
+        median_7d: 1000,
+        supply: 1,
+        sold_low_day: 0,
+        relist_noise: null,
+        dos: null,
+        demand_conf: "LOW",
+        is_random_suffix: false,
+        best_buy_hour: null,
+        best_buy_pct: null,
+        best_sell_hour: null,
+        best_sell_pct: null,
+        median_24h: null,
+        icon: null,
+      }) as CatalogItem;
+    const probe = [row(1, 99), row(2, 100), row(3, 104), row(4, 105), row(5, 106)];
+    const badged = probe.filter((r) => verdictForItem(r) === "INSTANT BUY").map((r) => r.item_id);
+    const preset = filterAndSortCatalog(probe, applyPreset(DEFAULT_CATALOG_QUERY, "instant-buys")).map((r) => r.item_id);
+    expect(badged).toEqual([1]);
+    expect(preset).toEqual(badged);
   });
 
   test("verdictPct is the signed % vs the 7d median, null without a baseline", () => {
@@ -113,7 +141,7 @@ describe("verdictFor — the ForeverAHTooltip thresholds, 1:1", () => {
       full(1, { low30: 1500 }), // OVERPRICED
       full(2, { low30: 800 }), // GREAT BUY
       full(3, { low30: 0, min_price: 0 }), // none
-      full(4, { low30: 1000, sell_price: 1200 }), // INSTANT BUY (1000 < floor(1200 / 0.95) = 1263)
+      full(4, { low30: 1000, sell_price: 1200 }), // INSTANT BUY (1000 < 1200)
       full(5, { low30: 1100 }), // HIGH
     ];
     const ids = (rows: { item_id: number }[]) => rows.map((r) => r.item_id);

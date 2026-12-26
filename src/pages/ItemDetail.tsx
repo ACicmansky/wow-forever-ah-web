@@ -1,5 +1,5 @@
 /** Deep-linkable item detail view: KPIs, price verdict, best times, vendor floor, 7-day chart (range in the URL), order book, watchlist handoff. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 import {
   BAIT_LOW30_RATIO,
@@ -17,7 +17,7 @@ import {
 import type { ChartRange } from "../lib/market";
 import { Link, useRouter } from "../lib/router";
 import { isStarred, toggleStarred } from "../lib/starred";
-import { parseChartRange, withParam } from "../lib/url";
+import { chartRangePath, parseChartRange } from "../lib/url";
 import { describeVerdict, effectivePrice, verdictFor, verdictTone } from "../lib/verdict";
 import type { CatalogItem, ItemShardPayload } from "../types/ah";
 import { ItemIcon } from "../components/ItemIcon";
@@ -57,12 +57,10 @@ function deltaClass(pct: number): string {
 
 export function ItemDetail({ id }: { id: string }) {
   const itemId = parseItemId(id);
-  const { search, navigate } = useRouter();
+  const { path, search, navigate } = useRouter();
   const chartRange = parseChartRange(search);
   const [reloadTick, setReloadTick] = useState(0);
-  // The browser-local star: read on every render so it follows both this page's toggles and a route change to another item.
-  const [starVersion, setStarVersion] = useState(0);
-  const starred = useMemo(() => itemId !== null && isStarred(itemId), [itemId, starVersion]);
+  const [starred, setStarred] = useState(() => itemId !== null && isStarred(itemId));
   const [state, setState] = useState<LoadState>({
     loading: true,
     item: null,
@@ -71,9 +69,13 @@ export function ItemDetail({ id }: { id: string }) {
     shardError: null,
   });
 
+  useEffect(() => {
+    setStarred(itemId !== null && isStarred(itemId));
+  }, [itemId]);
+
   const toggleStar = (target: number) => {
-    toggleStarred(target);
-    setStarVersion((n) => n + 1);
+    const next = toggleStarred(target);
+    if (target === itemId) setStarred(next.includes(target));
   };
 
   useEffect(() => {
@@ -176,7 +178,7 @@ export function ItemDetail({ id }: { id: string }) {
   const name = item ? itemDisplayName(item) : `Item #${itemId}`;
 
   const changeChartRange = (range: ChartRange) =>
-    navigate(withParam(search, "range", range === "7d" ? null : range), { replace: true });
+    navigate(chartRangePath(path, search, range), { replace: true });
 
   return (
     <div className="mkt-stack">

@@ -10,6 +10,7 @@ import { VERDICT_ORDER, effectivePrice, verdictForItem } from "./verdict";
 
 export type CatalogKindFilter = "all" | "commodities" | "equipment" | "other";
 export type CatalogDemandFilter = "all" | "HIGH" | "MED+";
+export const CATALOG_QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"] as const;
 export type ItemKind = "COM" | "EQP" | "ITM";
 export type ChartRange = "24h" | "3d" | "7d";
 
@@ -118,14 +119,10 @@ export const CATALOG_PRESETS: readonly CatalogPresetDef[] = [
   {
     id: "instant-buys",
     label: "Instant Buys",
-    hint: "items priced under the vendor floor with a vendor margin — buy and vendor for a certain profit, ranked by that profit",
+    hint: "items priced below vendor sell price — buy and vendor for a certain profit, ranked by that profit",
     demand: "all",
     sortKey: "vendor_profit",
-    // The deals board's own rule (`build_deals`): under `vendorAhFloor` and a positive vendor margin.
-    matches: (item) => {
-      const price = effectivePrice(item);
-      return price > 0 && price < vendorAhFloor(item.sell_price) && price < item.sell_price;
-    },
+    matches: (item) => verdictForItem(item) === "INSTANT BUY",
   },
   {
     id: "sell-window",
@@ -190,6 +187,14 @@ export function applyPreset(query: CatalogQuery, preset: CatalogPreset | null): 
 /** `query` with the active preset switched off: the demand gate and ranking the preset had set go back to the defaults. */
 export function clearPreset(query: CatalogQuery): CatalogQuery {
   return { ...query, demand: DEFAULT_CATALOG_QUERY.demand, sortBy: DEFAULT_CATALOG_QUERY.sortBy, sortDir: DEFAULT_CATALOG_QUERY.sortDir, preset: null };
+}
+
+/** Resets filters and any active preset; keeps a non-preset table-column sort, otherwise restores the default sort. */
+export function resetCatalogFilters(query: CatalogQuery): CatalogQuery {
+  if (query.preset === null && TABLE_SORT_KEYS.includes(query.sortBy)) {
+    return { ...DEFAULT_CATALOG_QUERY, sortBy: query.sortBy, sortDir: query.sortDir };
+  }
+  return { ...DEFAULT_CATALOG_QUERY };
 }
 
 export interface AnalyzedTier {

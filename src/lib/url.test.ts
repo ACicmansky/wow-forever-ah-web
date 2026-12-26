@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULT_CATALOG_QUERY, applyPreset, type CatalogQuery } from "./market";
-import { DEALS_TABS, dealsPath, marketSearch, parseChartRange, parseDealsTab, parseMarketQuery, withParam } from "./url";
+import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, type CatalogQuery } from "./market";
+import { DEALS_TABS, chartRangePath, dealsPath, marketSearch, parseChartRange, parseDealsTab, parseMarketQuery, withParam } from "./url";
 
 const roundTrip = (query: Partial<CatalogQuery>, page = 1) => {
   const state = { query: { ...DEFAULT_CATALOG_QUERY, ...query }, page };
@@ -55,6 +55,9 @@ describe("parseMarketQuery / marketSearch", () => {
     });
     expect(parseMarketQuery("?demand=high")?.query.demand).toBe("all"); // case matters, like the filter buttons
     expect(parseMarketQuery("?quality=rare")?.query.quality).toBe("RARE"); // …but quality is matched case-insensitively
+    expect(parseMarketQuery("?quality=HEIRLOOM")?.query.quality).toBe("all");
+    expect(parseMarketQuery("?quality=heirloom")?.query.quality).toBe("all");
+    for (const quality of CATALOG_QUALITIES) expect(roundTrip({ quality })).toBe(`?quality=${quality}`);
     expect(parseMarketQuery("?page=2.5")?.page).toBe(1);
     expect(parseMarketQuery("?page=1")?.page).toBe(1);
     expect(parseMarketQuery("?page=12")?.page).toBe(12);
@@ -94,6 +97,20 @@ describe("chart range and deals tab", () => {
     expect(parseChartRange("")).toBe("7d");
     expect(parseChartRange("?range=30d")).toBe("7d");
     expect(parseChartRange("?range=7d")).toBe("7d");
+  });
+
+  test("chartRangePath anchors to the current path so switching back to 7d clears ?range= under URL resolution", () => {
+    const current = "https://example.invalid/item/13468?range=24h";
+    const backTo7d = chartRangePath("/item/13468", "?range=24h", "7d");
+    expect(backTo7d).toBe("/item/13468");
+    const resolved7d = new URL(backTo7d, current);
+    expect(resolved7d.pathname).toBe("/item/13468");
+    expect(resolved7d.search).toBe("");
+    expect(parseChartRange(resolved7d.search)).toBe("7d");
+
+    expect(chartRangePath("/item/13468", "?foo=1&range=3d", "7d")).toBe("/item/13468?foo=1");
+    expect(chartRangePath("/item/13468", "", "24h")).toBe("/item/13468?range=24h");
+    expect(chartRangePath("/item/13468", "?foo=1&range=24h", "3d")).toBe("/item/13468?foo=1&range=3d");
   });
 
   test("deals tabs: the default tab needs no parameter, the others do; unknown → default", () => {

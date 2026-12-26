@@ -1,9 +1,10 @@
 /**
- * Plain-English price verdicts — a 1:1 port of the in-game addon's `VerdictFor`
- * (`ForeverAHTooltip.lua`): INSTANT BUY when the going price is under the risk-free vendor floor
- * (`price < floor(sellPrice / 0.95)`), otherwise the going price against the 7-day median:
- * ≤ −15 % GREAT BUY, ≤ −8 % GOOD BUY, < +8 % FAIR, ≤ +20 % HIGH, above that OVERPRICED. No price or no
- * 7-day baseline → no verdict. Percentages are whole numbers rounded like the addon's `FormatPct`.
+ * Plain-English price verdicts — using the in-game addon's `VerdictFor` median thresholds
+ * (`ForeverAHTooltip.lua`): INSTANT BUY when the going price is strictly below the vendor sell price
+ * (`price < sellPrice` — buying and vendoring pays more than the listing), otherwise the going price
+ * against the 7-day median: ≤ −15 % GREAT BUY, ≤ −8 % GOOD BUY, < +8 % FAIR, ≤ +20 % HIGH, above that
+ * OVERPRICED. No price or no 7-day baseline → no verdict. Percentages are whole numbers rounded like
+ * the addon's `FormatPct`.
  */
 import { formatMoney } from "./money";
 import type { CatalogItem } from "../types/ah";
@@ -18,21 +19,15 @@ export function effectivePrice(item: Pick<CatalogItem, "low30" | "min_price">): 
   return item.low30 > 0 ? item.low30 : item.min_price > 0 ? item.min_price : 0;
 }
 
-/** The addon's `math.floor(vendorSell / 0.95)` in exact integer form (no binary drift on multiples of 19). */
-export function vendorInstantBuyCeiling(sellPrice: number): number {
-  if (!Number.isFinite(sellPrice) || sellPrice <= 0) return 0;
-  return Math.floor((sellPrice * 100) / 95);
-}
-
 /** `%` of `price` vs the 7-day median; null without a price or a positive baseline. */
 export function verdictPct(price: number, median7d: number | null): number | null {
   if (median7d === null || median7d <= 0 || !(price > 0)) return null;
   return ((price - median7d) / median7d) * 100;
 }
 
-/** The addon's verdict for a going price, its 7-day median, and the item's vendor sell price (0 = none). */
+/** Price verdict for a going price, its 7-day median, and the item's vendor sell price (0 = none). */
 export function verdictFor(price: number, median7d: number | null, sellPrice: number): Verdict | null {
-  if (sellPrice > 0 && price > 0 && price < vendorInstantBuyCeiling(sellPrice)) return "INSTANT BUY";
+  if (sellPrice > 0 && price > 0 && price < sellPrice) return "INSTANT BUY";
   const pct = verdictPct(price, median7d);
   if (pct === null) return null;
   if (pct <= -15) return "GREAT BUY";

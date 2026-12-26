@@ -144,3 +144,29 @@ test("loading; a null base URL falls back to Blizzard's standard prefix; a non-B
   expect(html).toContain("width:24px;height:24px"); // the placeholder keeps the icon's box: no layout shift
   expect(html).not.toContain("wowhead");
 });
+
+test("blank craft names fall back to Item #<output_item_id> and near-zero margins format as 0% without a sign", () => {
+  const payload: DealsPayload = {
+    ...FIXTURE,
+    buy_resell: [
+      { ...FIXTURE.buy_resell[0]!, item_id: 101, margin_pct: 0.04 },
+      { ...FIXTURE.buy_resell[1]!, item_id: 102, margin_pct: -0.04 },
+    ],
+    crafts: [
+      { ...FIXTURE.crafts[0]!, output_item_id: 54321, name: "   ", margin_pct: 0.04 },
+      { ...FIXTURE.crafts[1]!, output_item_id: 54322, name: "", margin_pct: 0.05 },
+    ],
+  };
+  const buyHtml = render({ status: "ready", payload }, "buy_resell");
+  expect(buyHtml).toContain('<td class="mkt-num">0%</td>');
+  expect(buyHtml).not.toContain("+0%");
+  expect(buyHtml).not.toContain("-0%");
+
+  const craftHtml = render({ status: "ready", payload }, "crafts");
+  expect(craftHtml).toContain("Item #54321");
+  expect(craftHtml).toContain("Item #54322");
+  expect(craftHtml).not.toContain("Item #?");
+  expect(craftHtml).toContain('<td class="mkt-num">0%</td>');
+  expect(craftHtml).toContain('<td class="mkt-num">+0.1%</td>');
+  expect(craftHtml).not.toContain("+0%");
+});

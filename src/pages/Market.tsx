@@ -4,6 +4,7 @@ import type { MouseEvent } from "react";
 import {
   BAIT_LOW30_RATIO,
   CATALOG_PRESETS,
+  CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
   DEFAULT_SORT_DIR,
   SORT_LABELS,
@@ -20,6 +21,7 @@ import {
   itemDisplayName,
   itemKind,
   presetById,
+  resetCatalogFilters,
 } from "../lib/market";
 import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, SortDir } from "../lib/market";
 import type { CatalogItem } from "../types/ah";
@@ -51,12 +53,7 @@ const DEMAND_OPTIONS: { value: CatalogDemandFilter; label: string }[] = [
 
 const QUALITY_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "All qualities" },
-  { value: "POOR", label: "Poor" },
-  { value: "COMMON", label: "Common" },
-  { value: "UNCOMMON", label: "Uncommon" },
-  { value: "RARE", label: "Rare" },
-  { value: "EPIC", label: "Epic" },
-  { value: "LEGENDARY", label: "Legendary" },
+  ...CATALOG_QUALITIES.map((value) => ({ value, label: value[0] + value.slice(1).toLowerCase() })),
 ];
 
 interface ColumnDef {
@@ -217,14 +214,11 @@ export function Market() {
     query.quality !== DEFAULT_CATALOG_QUERY.quality ||
     query.hideRandomSuffix !== DEFAULT_CATALOG_QUERY.hideRandomSuffix ||
     query.starred ||
-    query.preset !== null;
+    query.preset !== null ||
+    !TABLE_SORT_KEYS.includes(query.sortBy);
 
   const resetFilters = () => {
-    setQuery((prev) => ({
-      ...DEFAULT_CATALOG_QUERY,
-      sortBy: prev.sortBy,
-      sortDir: prev.sortDir,
-    }));
+    setQuery(resetCatalogFilters);
     setPage(1);
   };
 

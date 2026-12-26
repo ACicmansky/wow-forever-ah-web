@@ -11,7 +11,7 @@ import {
   filterAndSortCatalog,
   isCatalogPreset,
   presetById,
-  vendorAhFloor,
+  resetCatalogFilters,
 } from "./market";
 
 function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
@@ -83,6 +83,18 @@ describe("preset views", () => {
     expect(applyPreset({ ...DEFAULT_CATALOG_QUERY, sortBy: "name" }, null)).toEqual({ ...DEFAULT_CATALOG_QUERY, sortBy: "name" });
   });
 
+  test("resetCatalogFilters drops active presets and preset-only sorts while keeping a manual table sort", () => {
+    for (const preset of CATALOG_PRESETS) {
+      const active = applyPreset({ ...DEFAULT_CATALOG_QUERY, search: "lotus", kind: "commodities", quality: "RARE", starred: true }, preset.id);
+      expect(resetCatalogFilters(active), preset.id).toEqual(DEFAULT_CATALOG_QUERY);
+    }
+    expect(resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, sortBy: "vendor_profit", sortDir: "desc" })).toEqual(DEFAULT_CATALOG_QUERY);
+    expect(resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, sortBy: "abs_delta_pct", sortDir: "desc" })).toEqual(DEFAULT_CATALOG_QUERY);
+    expect(
+      resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, search: "lotus", demand: "HIGH", sortBy: "low30", sortDir: "asc" }),
+    ).toEqual({ ...DEFAULT_CATALOG_QUERY, sortBy: "low30", sortDir: "asc" });
+  });
+
   test("presetById / isCatalogPreset", () => {
     expect(presetById(null)).toBeNull();
     expect(presetById(undefined)).toBeNull();
@@ -106,19 +118,17 @@ describe("preset views", () => {
     expect(ids(filterAndSortCatalog([items[2]!, makeItem({ item_id: 9, low30: 1, min_price: 1, median_7d: 100000, sold_low_day: 0 })], applyPreset(DEFAULT_CATALOG_QUERY, "top-drops")))).toEqual([]);
   });
 
-  test("Instant Buys: priced under the vendor AH floor with a vendor margin, ranked by that profit — no demand gate", () => {
-    const floor = vendorAhFloor(100); // 106 = ceil(100 / 0.95): the lowest listing that still nets 100 on the AH
+  test("Instant Buys: priced strictly below vendor sell price, ranked by vendor profit — no demand gate", () => {
     const items = [
-      makeItem({ item_id: 1, demand_conf: "LOW", low30: 106, min_price: 106 }), // at the floor → out
+      makeItem({ item_id: 1, demand_conf: "LOW", low30: 106, min_price: 106 }), // above sell_price → out
       makeItem({ item_id: 2, demand_conf: "LOW", low30: 99, min_price: 99 }), // profit 1
-      makeItem({ item_id: 3, demand_conf: "HIGH", low30: 105, min_price: 105 }), // under the floor but no vendor margin (105 > 100) → out
+      makeItem({ item_id: 3, demand_conf: "HIGH", low30: 104, min_price: 104 }), // above sell_price (loss of 4c) → out
       makeItem({ item_id: 4, demand_conf: "MED", low30: 50, min_price: 50 }), // profit 50
       makeItem({ item_id: 5, demand_conf: "HIGH", low30: 10, min_price: 10, sell_price: 0 }), // no vendor value → out
       makeItem({ item_id: 6, demand_conf: "HIGH", low30: 0, min_price: 20 }), // min is the going price → profit 80
       makeItem({ item_id: 7, demand_conf: "LOW", low30: 0, min_price: 0 }), // unpriced → out
       makeItem({ item_id: 8, demand_conf: "LOW", low30: 100, min_price: 100 }), // exactly the vendor price: no profit → out
     ];
-    expect(floor).toBe(106);
     expect(ids(filterAndSortCatalog(items, applyPreset(DEFAULT_CATALOG_QUERY, "instant-buys")))).toEqual([6, 4, 2]);
     expect(filterAndSortCatalog([items[0]!, items[2]!, items[7]!], applyPreset(DEFAULT_CATALOG_QUERY, "instant-buys"))).toEqual([]);
   });
