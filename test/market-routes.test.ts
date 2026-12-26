@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
+import { onRequest as middleware } from "../functions/_middleware";
+import { onRequestGet as tooltip } from "../functions/api/market/tooltip";
 import { onRequestGet as ops } from "../functions/api/market/ops";
 import { onRequestGet as catalog } from "../functions/api/market/catalog";
 import { onRequestGet as shard } from "../functions/api/market/items/[shard]";
 import { onRequestGet as adminOps } from "../functions/api/admin/ops";
 import { onRequestGet as candidates } from "../functions/api/admin/alert-candidates";
 import { onRequestGet as config } from "../functions/api/admin/config";
-import { ctx, testEnv } from "./ctx";
+import { ORIGIN, ctx, signIn, testEnv } from "./ctx";
 
 const GZ = new TextEncoder().encode("gzip-bytes").buffer as ArrayBuffer;
 const CONFIG = '{"version":3,"updated_at":1797700000,"enabled":true}';
@@ -41,12 +43,18 @@ const FULL_OPS = {
   extra_internal: "never-leak",
 };
 
-async function gzipJson(value: unknown): Promise<ArrayBuffer> {
-  const stream = new Response(JSON.stringify(value)).body!.pipeThrough(new CompressionStream("gzip"));
+function gzipText(text: string): Promise<ArrayBuffer> {
+  const stream = new Response(text).body!.pipeThrough(new CompressionStream("gzip"));
   return new Response(stream).arrayBuffer();
 }
 
+const gzipJson = (value: unknown) => gzipText(JSON.stringify(value));
+
 const OPS_GZ = await gzipJson(FULL_OPS);
+const TOOLTIP = `${ORIGIN}/api/market/tooltip`;
+const TOOLTIP_GZ = await gzipText(
+  'ForeverAHTooltip_Data = {\n  v = 1,\n  generatedAt = "2026-12-19T18:44:55Z",\n  houseId = 111,\n  items = {\n    [25] = { min_price = 985, low30 = 1000, median_7d = 9 },\n  },\n}\n',
+);
 
 test("catalog / items / admin ops / alert-candidates stream the stored gzip bytes untouched", async () => {
   const env = testEnv({ ops: OPS_GZ, catalog: GZ, "items:15": GZ, alert_candidates: GZ });
@@ -146,4 +154,47 @@ test("market Cache-Control follows PUBLIC_MARKET; admin routes are never cached"
   expect(plain.headers.get("Content-Encoding")).toBeNull();
   expect(await plain.text()).toBe(CONFIG);
   expect((await config(ctx(testEnv()))).status).toBe(404);
+});
+
+test("GET /api/market/tooltip streams the stored gzip Lua as text/plain with the market Cache-Control", async () => {
+  const res = await tooltip(ctx(testEnv({ tooltip_lua: TOOLTIP_GZ }, { PUBLIC_MARKET: "true" }), { url: TOOLTIP }));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+  expect(res.headers.get("Content-Encoding")).toBe("gzip");
+  expect(res.headers.get("Cache-Control")).toBe("public, max-age=60");
+  expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(TOOLTIP_GZ));
+  // A private deployment serves the same bytes, cacheable only by the signed-in browser.
+  const closed = await tooltip(ctx(testEnv({ tooltip_lua: TOOLTIP_GZ }), { url: TOOLTIP }));
+  expect(closed.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+  expect(closed.headers.get("Cache-Control")).toBe("private, max-age=60");
+});
+
+test("a missing tooltip_lua is a clean 404 JSON", async () => {
+  const res = await tooltip(ctx(testEnv(), { url: TOOLTIP }));
+  expect(res.status).toBe(404);
+  expect(res.headers.get("Content-Type")).toBe("application/json");
+  expect(res.headers.get("Content-Encoding")).toBeNull();
+  expect(await res.json()).toEqual({ error: "not_found", key: "tooltip_lua" });
+});
+
+test("/api/market/tooltip is gated exactly like the other market routes, in any letter case", async () => {
+  const open = testEnv({ tooltip_lua: TOOLTIP_GZ }, { PUBLIC_MARKET: "true" });
+  for (const url of [TOOLTIP, `${ORIGIN}/API/MARKET/TOOLTIP`, `${ORIGIN}/api/Market/Tooltip`]) {
+    expect(await (await middleware(ctx(open, { url }))).text(), url).toBe("next");
+  }
+  // PUBLIC_MARKET unset or "false": anonymous is 401; a session cookie passes through to the same bytes.
+  for (const overrides of [{}, { PUBLIC_MARKET: "false" }]) {
+    const closed = testEnv({ tooltip_lua: TOOLTIP_GZ }, overrides);
+    for (const url of [TOOLTIP, `${ORIGIN}/API/MARKET/TOOLTIP`]) {
+      const anonymous = await middleware(ctx(closed, { url }));
+      expect(anonymous.status, url).toBe(401);
+      expect(await anonymous.json()).toEqual({ error: "unauthorized" });
+      expect(await (await middleware(ctx(closed, { url, cookie: await signIn(closed) }))).text(), url).toBe("next");
+    }
+    const res = await tooltip(ctx(closed, { url: `${ORIGIN}/API/MARKET/TOOLTIP`, cookie: await signIn(closed) }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("Content-Encoding")).toBe("gzip");
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=60");
+  }
 });

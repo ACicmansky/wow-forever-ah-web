@@ -1,13 +1,16 @@
 /** Drives the dev mock's connect middleware directly: same /api/* contract as the real Functions (see its header). */
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gunzipSync } from "node:zlib";
 import { expect, test, vi } from "vitest";
 import type { ViteDevServer } from "vite";
 import { analyzeOrderBook } from "../src/lib/market";
 import { mockApi } from "./mock-api";
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void | Promise<void>;
-type Reply = { status: number; body: string; headers: Record<string, string> };
+/** `raw` keeps the undecoded bytes when the mock gzips its body. */
+type Reply = { status: number; body: string; headers: Record<string, string>; raw?: Buffer };
 
 const LOGIN = "/api/auth/login";
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
@@ -39,7 +42,7 @@ async function request(
       headers[name] = value;
     },
     end(chunk: string | Buffer = "") {
-      reply({ status: this.statusCode, body: chunk.toString(), headers });
+      reply({ status: this.statusCode, body: chunk.toString(), headers, ...(Buffer.isBuffer(chunk) ? { raw: chunk } : {}) });
     },
   };
   const running = handler(req as unknown as IncomingMessage, res as unknown as ServerResponse, () =>
@@ -252,4 +255,49 @@ test("mock bearers mirror the Functions: read opens GETs, write opens POST, read
     { cookie: "ah_session=dev" },
   );
   expect(JSON.parse(browser.body)).toMatchObject({ version: 5, updated_by: "web" });
+});
+
+test("mock /api/market/tooltip: gzipped ForeverAHTooltip Lua built from the catalog, public like production", async () => {
+  const handler = mockMiddleware();
+  const res = await request(handler, "GET", "/api/market/tooltip");
+  expect(res.status).toBe(200);
+  expect(res.headers["Content-Type"]).toBe("text/plain; charset=utf-8");
+  expect(res.headers["Content-Encoding"]).toBe("gzip");
+  expect(res.headers["Cache-Control"]).toBe("public, max-age=60");
+
+  const lua = gunzipSync(res.raw!).toString("utf8");
+  const catalog = JSON.parse(readFileSync(new URL("../fixtures/catalog.json", import.meta.url), "utf8")) as {
+    generated_at: string;
+    rows: [number, ...unknown[]][];
+  };
+  expect(lua).toMatch(/^ForeverAHTooltip_Data = \{\n  v = 1,\n  generatedAt = "[^"]+",\n  houseId = \d+,\n  items = \{\n/);
+  expect(lua).toContain(`generatedAt = "${catalog.generated_at}"`);
+  // Every catalog row becomes one price entry, in catalog order, with the three price columns.
+  const entries = [...lua.matchAll(/^    \[(\d+)\] = \{ min_price = \d+, low30 = \d+, median_7d = (?:\d+(?:\.\d+)?|nil) \},$/gm)];
+  expect(entries.map((match) => Number(match[1]))).toEqual(catalog.rows.map((row) => row[0]));
+  expect(lua.endsWith("  },\n}\n")).toBe(true);
+
+  // Only GET/HEAD, like a Pages Function that exports onRequestGet alone.
+  const wrongMethod = await request(handler, "POST", "/api/market/tooltip");
+  expect(wrongMethod.status).toBe(405);
+  expect(wrongMethod.headers["Allow"]).toBe("GET, HEAD");
+});
+
+test("mock tooltip follows the market gate in any letter case: private needs the cookie, public does not", async () => {
+  const closed = await middlewareWithPublicMarket("false");
+  for (const path of ["/api/market/tooltip", "/API/MARKET/TOOLTIP"]) {
+    const anonymous = await request(closed, "GET", path);
+    expect(anonymous.status, path).toBe(401);
+    expect(JSON.parse(anonymous.body)).toEqual({ error: "unauthorized" });
+    const signedIn = await request(closed, "GET", path, "", { cookie: "ah_session=dev" });
+    expect(signedIn.status, path).toBe(200);
+    expect(signedIn.headers["Content-Type"]).toBe("text/plain; charset=utf-8");
+    expect(signedIn.headers["Content-Encoding"]).toBe("gzip");
+    expect(signedIn.headers["Cache-Control"]).toBe("private, max-age=60");
+  }
+  const open = await middlewareWithPublicMarket("true");
+  const mixedCase = await request(open, "GET", "/API/MARKET/TOOLTIP");
+  expect(mixedCase.status).toBe(200);
+  expect(mixedCase.headers["Content-Encoding"]).toBe("gzip");
+  expect(mixedCase.headers["Cache-Control"]).toBe("public, max-age=60");
 });
