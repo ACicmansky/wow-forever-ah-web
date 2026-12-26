@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
 import { MAX_CONFIG_BYTES, parseConfigWriteBody, prepareConfigSave } from "../functions/_lib/config-validation.ts";
 import { redactPublicOps } from "../functions/_lib/ops.ts";
+import { catalogItems, type CatalogPayload } from "../src/types/ah.ts";
 
 type Next = (err?: unknown) => void;
 type Req = IncomingMessage;
@@ -19,6 +20,8 @@ type Res = ServerResponse;
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
 const PUBLIC = (process.env.DEV_PUBLIC_MARKET ?? "true") === "true";
+/** Same rule as marketCacheControl in functions/_lib/kv.ts. */
+const MARKET_CACHE = PUBLIC ? "public, max-age=60" : "private, max-age=60";
 const COOKIE = "ah_session=dev";
 const TOKEN_READ = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
 const TOKEN_WRITE = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";
@@ -72,6 +75,29 @@ function freshOps(json: string): string {
   return JSON.stringify(ops);
 }
 
+/**
+ * KV key `tooltip_lua`: the standalone ForeverAHTooltip addon's price table is a Lua table (not JSON), stored
+ * gzipped. Built here from the catalog so `npm run dev` serves the same shape the collector publishes.
+ */
+function tooltipLua(catalogJson: string): string {
+  const payload = JSON.parse(catalogJson) as CatalogPayload;
+  const items = catalogItems(payload);
+  const prices = items.map(
+    (item) => `    [${item.item_id}] = { min_price = ${item.min_price}, low30 = ${item.low30}, median_7d = ${item.median_7d ?? "nil"} },`,
+  );
+  return [
+    "ForeverAHTooltip_Data = {",
+    "  v = 1,",
+    `  generatedAt = ${JSON.stringify(payload.generated_at)},`,
+    `  houseId = ${items[0]?.house_id ?? 0},`, // one export serves one house
+    "  items = {",
+    ...prices,
+    "  },",
+    "}",
+    "",
+  ].join("\n");
+}
+
 /** Mirrors `botScope` in functions/_lib/auth.ts (not shared: that file needs workers-types). */
 function botScope(req: Req): "read" | "write" | null {
   const token = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
@@ -92,14 +118,15 @@ export function mockApi(): Plugin {
 
       server.middlewares.use(async (req: Req, res: Res, next: Next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
-        if (!url.pathname.startsWith("/api/")) return next();
+        const path = url.pathname.toLowerCase(); // same normalization as functions/_middleware.ts
+        if (!path.startsWith("/api/")) return next();
         const signedIn = (req.headers.cookie ?? "").split(";").some((part) => part.trim() === COOKIE);
         const scope = botScope(req);
-        const market = url.pathname.startsWith("/api/market/");
-        const admin = url.pathname.startsWith("/api/admin/");
+        const market = path.startsWith("/api/market/");
+        const admin = path.startsWith("/api/admin/");
         const reply = send.bind(null, res);
 
-        if (url.pathname === "/api/auth/login" && req.method === "POST") {
+        if (path === "/api/auth/login" && req.method === "POST") {
           let password: unknown;
           try {
             ({ password } = JSON.parse((await readBody(req)) || "{}") as { password?: unknown });
@@ -110,10 +137,10 @@ export function mockApi(): Plugin {
             ? reply(200, '{"ok":true}', { "Set-Cookie": `${COOKIE}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax` })
             : reply(401, '{"error":"invalid_password"}');
         }
-        if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+        if (path === "/api/auth/logout" && req.method === "POST") {
           return reply(200, '{"ok":true}', { "Set-Cookie": "ah_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" });
         }
-        if (url.pathname === "/api/auth/session") {
+        if (path === "/api/auth/session") {
           return reply(200, JSON.stringify({ authenticated: signedIn, publicMarket: PUBLIC }));
         }
         const gated = (market && !PUBLIC) || admin;
@@ -122,7 +149,7 @@ export function mockApi(): Plugin {
         if (gated && !allowed && scope === "read") return reply(403, '{"error":"insufficient_scope"}');
         if (gated && !allowed) return reply(401, '{"error":"unauthorized"}');
 
-        if (url.pathname === "/api/admin/config") {
+        if (path === "/api/admin/config") {
           if (req.method === "POST") {
             const dryRun = url.searchParams.get("dry_run");
             if (dryRun !== null && dryRun !== "1") return reply(400, '{"error":"invalid_dry_run"}');
@@ -149,7 +176,20 @@ export function mockApi(): Plugin {
           return file ? reply(200, file) : reply(404, '{"error":"not_found","key":"config:alerts"}');
         }
         const table = market ? MARKET_FIXTURES : admin ? ADMIN_FIXTURES : null;
-        const key = url.pathname.replace(/^\/api\/(market|admin)\//, "").replace("/", ":"); // items/3 → items:3
+        const key = path.replace(/^\/api\/(market|admin)\//, "").replace("/", ":"); // items/3 → items:3
+        if (market && key === "tooltip") {
+          if (req.method && req.method !== "GET" && req.method !== "HEAD") {
+            return reply(405, '{"error":"method_not_allowed"}', { Allow: "GET, HEAD" });
+          }
+          const catalog = readFixture("catalog");
+          if (catalog === null) return reply(404, '{"error":"not_found","key":"tooltip_lua"}');
+          return reply(200, gzipSync(tooltipLua(catalog)), {
+            // Stored gzipped in KV, so the edge always answers gzip: same here, whatever the client accepts.
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Encoding": "gzip",
+            "Cache-Control": MARKET_CACHE,
+          });
+        }
         const file = table ? readFixture(table[key]) : null;
         if (!file) return reply(404, JSON.stringify({ error: "not_found", key }));
         if (req.method && req.method !== "GET" && req.method !== "HEAD") {
@@ -164,13 +204,7 @@ export function mockApi(): Plugin {
         const gzip = (req.headers["accept-encoding"] ?? "").includes("gzip");
         return reply(200, gzip ? gzipSync(body) : body, {
           ...(gzip ? { "Content-Encoding": "gzip" } : {}),
-          "Cache-Control": market
-            ? PUBLIC
-              ? "public, max-age=60"
-              : "private, max-age=60"
-            : key === "ops"
-              ? "private, no-store"
-              : "no-store",
+          "Cache-Control": market ? MARKET_CACHE : key === "ops" ? "private, no-store" : "no-store",
         });
       });
     },
