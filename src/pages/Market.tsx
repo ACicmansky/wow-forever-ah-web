@@ -7,13 +7,15 @@ import {
   deltaPct,
   fetchCatalog,
   filterAndSortCatalog,
+  formatCompactDeltaPct,
   formatDeltaPct,
   formatRate,
   itemDisplayName,
   itemKind,
 } from "../lib/market";
 import type { CatalogDemandFilter, CatalogKindFilter, CatalogQuery, CatalogSortKey, SortDir } from "../lib/market";
-import { formatMoney } from "../lib/money";
+import { localWindow, timeZoneLabel } from "../lib/timing";
+import { Money } from "../components/Money";
 import { Link, useRouter } from "../lib/router";
 import type { CatalogItem } from "../types/ah";
 import "../styles/market.css";
@@ -56,6 +58,8 @@ const COLUMNS: ColumnDef[] = [
   { key: "min_price", label: "Min", numeric: true, defaultDir: "asc" },
   { key: "median_7d", label: "7d Med", numeric: true, defaultDir: "asc" },
   { key: "delta_pct", label: "vs 7d", numeric: true, defaultDir: "asc" },
+  { key: "best_buy_pct", label: "Best Buy", numeric: true, defaultDir: "asc" }, // deepest discount first
+  { key: "best_sell_pct", label: "Best Sell", numeric: true, defaultDir: "desc" }, // highest premium first
   { key: "supply", label: "Supply", numeric: true, defaultDir: "desc" },
   { key: "sold_low_day", label: "Sold/day", numeric: true, defaultDir: "desc" },
   { key: "dos", label: "DoS", numeric: true, defaultDir: "asc" },
@@ -86,6 +90,18 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** A Best Buy / Best Sell cell: the 3-hour window on the viewer's clock plus its delta vs the 7d median, or `—`. */
+function TimingCell({ hour, pct, side, windowLabels }: { hour: number | null; pct: number | null; side: "buy" | "sell"; windowLabels: readonly string[] }) {
+  const label = hour !== null && Number.isInteger(hour) ? windowLabels[hour] : undefined;
+  if (label === undefined || pct === null) return <span className="muted">—</span>;
+  return (
+    <span className={`mkt-timing mkt-timing-${side}`} title={`${label} local time (UTC start ${hour}:00) · ${formatDeltaPct(pct)} vs 7d median`}>
+      <span className="num">{label}</span>
+      <span className="mkt-timing-pct num">{formatCompactDeltaPct(pct)}</span>
+    </span>
+  );
+}
+
 export function Market() {
   const { navigate } = useRouter();
   const [items, setItems] = useState<CatalogItem[] | null>(null);
@@ -93,6 +109,14 @@ export function Market() {
   const [query, setQuery] = useState<CatalogQuery>(() => savedQuery);
   const [page, setPage] = useState<number>(() => savedPage);
   const [reloadTick, setReloadTick] = useState(0);
+  // The 24 possible windows on the viewer's clock; the zone does not change while the page is open.
+  const { windowLabels, zone } = useMemo(() => {
+    const ref = new Date();
+    return {
+      windowLabels: Array.from({ length: 24 }, (_, hour) => localWindow(hour, ref).label),
+      zone: timeZoneLabel(ref),
+    };
+  }, []);
 
   useEffect(() => {
     savedQuery = query;
@@ -195,11 +219,16 @@ export function Market() {
 
   return (
     <div className="mkt-stack">
+      <header className="mkt-page-head">
+        <h1>Auction House</h1>
+        <p className="muted">Live prices, depth, and the best hours to buy and sell across every tracked item.</p>
+      </header>
       <section className="mkt-controls" aria-label="Catalog search and filters">
         <div className="mkt-search-row">
           <div className="mkt-search-wrap">
             <input
               type="text"
+              name="q"
               className="mkt-search-input"
               aria-label="Search items by name or ID"
               placeholder="Search by item name or ID (e.g. Black Lotus, 12359)…"
@@ -249,6 +278,7 @@ export function Market() {
           </div>
 
           <select
+            name="quality"
             className="mkt-select"
             aria-label="Filter by item quality"
             value={query.quality}
@@ -292,6 +322,7 @@ export function Market() {
         <span>
           Sorted by <strong>{SORT_LABELS[query.sortBy]}</strong> {query.sortDir === "asc" ? "↑" : "↓"}
         </span>
+        <span className="mkt-tz-hint">Times in local time ({zone})</span>
       </div>
 
       <section className="mkt-table-card">
@@ -350,22 +381,26 @@ export function Market() {
                             <span className="mkt-item-id">#{item.item_id}</span>
                           </div>
                         </td>
-                        <td className="mkt-num">{item.low30 > 0 ? formatMoney(item.low30) : "—"}</td>
+                        <td className="mkt-num">{item.low30 > 0 ? <Money copper={item.low30} /> : "—"}</td>
                         <td
                           className={`mkt-num${minLooksBait ? " mkt-price-bait" : ""}`}
                           title={minLooksBait ? "Min price is >25% below low30 (possible bait)" : undefined}
                         >
-                          {item.min_price > 0 ? formatMoney(item.min_price) : "—"}
+                          {item.min_price > 0 ? <Money copper={item.min_price} /> : "—"}
                         </td>
-                        <td className="mkt-num">
-                          {item.median_7d !== null && item.median_7d > 0 ? formatMoney(item.median_7d) : "—"}
-                        </td>
+                        <td className="mkt-num">{item.median_7d !== null && item.median_7d > 0 ? <Money copper={item.median_7d} /> : "—"}</td>
                         <td className="mkt-num">
                           {pct !== null ? (
                             <span className={deltaClass(pct)}>{formatDeltaPct(pct)}</span>
                           ) : (
                             <span className="muted">—</span>
                           )}
+                        </td>
+                        <td className="mkt-num">
+                          <TimingCell hour={item.best_buy_hour} pct={item.best_buy_pct} side="buy" windowLabels={windowLabels} />
+                        </td>
+                        <td className="mkt-num">
+                          <TimingCell hour={item.best_sell_hour} pct={item.best_sell_pct} side="sell" windowLabels={windowLabels} />
                         </td>
                         <td className="mkt-num">{item.supply.toLocaleString()}</td>
                         <td className="mkt-num">{formatRate(item.sold_low_day)}</td>

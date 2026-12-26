@@ -2,7 +2,7 @@
  * Client-side API helpers, defaults, live watchlist cap checks, and config diffing for `/alerts`.
  * Shares validation with `functions/_lib/config-validation.ts` so UI feedback matches server rules.
  */
-import { ApiError } from "./api";
+import { ApiError, redirectToLogin } from "./api";
 import { formatMoney } from "./money";
 import type {
   AlertCandidatesPayload,
@@ -157,7 +157,7 @@ export function normalizeConfigForEditor(raw: SharedAlertConfig | null): EditorA
 
 async function fetchOrNull<T>(path: string): Promise<T | null> {
   const res = await fetch(path);
-  if (res.status === 401) window.location.replace("/login");
+  if (res.status === 401) redirectToLogin();
   if (res.status === 404) return null;
   if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
@@ -177,7 +177,7 @@ export async function saveAlertConfig(expectedVersion: number, config: SharedAle
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ expected_version: expectedVersion, config }),
   });
-  if (res.status === 401) window.location.replace("/login");
+  if (res.status === 401) redirectToLogin();
   const text = await res.text();
   if (res.status === 200) return { ok: true, config: JSON.parse(text) as SharedAlertConfig };
   if (res.status === 409) {

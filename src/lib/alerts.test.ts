@@ -36,6 +36,10 @@ function sampleItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     dos: 0.4,
     demand_conf: "HIGH",
     is_random_suffix: false,
+    best_buy_hour: null,
+    best_buy_pct: null,
+    best_sell_hour: null,
+    best_sell_pct: null,
     ...overrides,
   };
 }

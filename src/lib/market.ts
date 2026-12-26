@@ -21,7 +21,9 @@ export type CatalogSortKey =
   | "sold_low_day"
   | "dos"
   | "relist_noise"
-  | "demand_conf";
+  | "demand_conf"
+  | "best_buy_pct"
+  | "best_sell_pct";
 
 export type SortDir = "asc" | "desc";
 
@@ -202,6 +204,10 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
       return item.relist_noise;
     case "demand_conf":
       return DEMAND_RANK[item.demand_conf];
+    case "best_buy_pct":
+      return item.best_buy_pct;
+    case "best_sell_pct":
+      return item.best_sell_pct;
   }
 }
 
@@ -326,4 +332,11 @@ export function formatDeltaPct(pct: number): string {
   const rounded = Math.round(pct * 10) / 10;
   if (Object.is(rounded, -0) || rounded === 0) return "0.0%";
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)}%`;
+}
+
+/** Formats signed whole-percent delta (`-14%`, `+19%`, `0%`). */
+export function formatCompactDeltaPct(pct: number): string {
+  const rounded = Math.round(pct);
+  if (rounded === 0) return "0%";
+  return `${rounded > 0 ? "+" : ""}${rounded}%`;
 }

@@ -1,7 +1,7 @@
 /** Live order-book depth ladder with horizontal quantity bars and bait-tier flagging. */
 import { useMemo } from "react";
 import { analyzeOrderBook } from "../../lib/market";
-import { formatMoney } from "../../lib/money";
+import { Money } from "../Money";
 
 interface OrderBookLadderProps {
   tiers: readonly [number, number][] | undefined;
@@ -62,7 +62,7 @@ export function OrderBookLadder({ tiers, low30 }: OrderBookLadderProps) {
                 <tr key={`${tier.unitPrice}-${idx}`} className={tier.isBait ? "mkt-book-row-bait" : undefined}>
                   <td>
                     <span className="mkt-book-price">
-                      <span>{formatMoney(tier.unitPrice)}</span>
+                      <Money copper={tier.unitPrice} />
                       {tier.isBait && (
                         <span className="mkt-bait-badge" title={tier.baitReason ?? "Likely bait listing"}>
                           BAIT
@@ -79,8 +79,8 @@ export function OrderBookLadder({ tiers, low30 }: OrderBookLadderProps) {
                     <span className="mkt-depth-qty">{tier.qty.toLocaleString()}</span>
                   </td>
                   <td className="mkt-num">{tier.cumQty.toLocaleString()}</td>
-                  <td className="mkt-num muted">{formatMoney(tier.avgUnitPrice)}</td>
-                  <td className="mkt-num">{formatMoney(tier.cumCost)}</td>
+                  <td className="mkt-num muted"><Money copper={tier.avgUnitPrice} /></td>
+                  <td className="mkt-num"><Money copper={tier.cumCost} /></td>
                 </tr>
               );
             })}

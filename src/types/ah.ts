@@ -26,8 +26,8 @@ export interface OpsHouse {
 export interface OpsHeartbeat {
   format_version: number;
   _asset_updated_at?: string;
-  repo: string;
-  tag: string;
+  repo?: string;
+  tag?: string;
   last_run_ts: number;
   last_run_iso: string;
   last_new_snapshot_ts: number;
@@ -36,23 +36,26 @@ export interface OpsHeartbeat {
   status: string;
   consecutive_misses: number;
   consecutive_errors: number;
-  last_error: string | null;
-  latest_increment: string | null;
+  last_error?: string | null;
+  latest_increment?: string | null;
   release_asset_count: number;
   compacted_days: string[];
   alerts_status: string | null;
 }
 
-export interface OpsPayload {
+export interface PublicOpsPayload {
   schema_version: 1;
   generated_at: GeneratedAt;
   latest_snapshot_ts: number | null;
   houses: OpsHouse[];
   item_count: number;
-  heartbeat: OpsHeartbeat | null;
-  alerts_status: string | null;
-  config_version: number | null;
-  config_source: string; // "file" | "kv"
+}
+
+export interface OpsPayload extends PublicOpsPayload {
+  heartbeat?: OpsHeartbeat | null;
+  alerts_status?: string | null;
+  config_version?: number | null;
+  config_source?: string; // "file" | "kv"
 }
 
 export const CATALOG_COLS = [
@@ -76,6 +79,12 @@ export const CATALOG_COLS = [
   "dos",
   "demand_conf",
   "is_random_suffix",
+  // Timing columns (trailing, backward compatible): a payload written before them lacks these keys and
+  // `catalogItems()` resolves them to null, exactly like a flat or under-sampled item.
+  "best_buy_hour", // UTC start hour 0..23 of the best 3-hour buy window
+  "best_buy_pct", // % vs the 7d median effective price, 1 decimal
+  "best_sell_hour",
+  "best_sell_pct",
 ] as const;
 
 export type CatalogCol = (typeof CATALOG_COLS)[number];
@@ -105,6 +114,10 @@ export interface CatalogItem {
   dos: number | null; // days of supply; null without confident sales
   demand_conf: DemandConfidence;
   is_random_suffix: boolean;
+  best_buy_hour: number | null; // never undefined: absent in an older payload → null
+  best_buy_pct: number | null;
+  best_sell_hour: number | null;
+  best_sell_pct: number | null;
 }
 
 export interface CatalogPayload {
@@ -114,11 +127,19 @@ export interface CatalogPayload {
   rows: unknown[][];
 }
 
+const TIMING_COLS = new Set<string>(["best_buy_hour", "best_buy_pct", "best_sell_hour", "best_sell_pct"]);
+
 /** Typed view of every catalog row (trusted: it comes from our own exporter, so values are not re-validated). */
 export function catalogItems(payload: CatalogPayload): CatalogItem[] {
   const index = new Map(payload.cols.map((col, i) => [col, i]));
   return payload.rows.map(
-    (row) => Object.fromEntries(CATALOG_COLS.map((col) => [col, row[index.get(col) ?? -1]])) as unknown as CatalogItem,
+    (row) =>
+      Object.fromEntries(
+        CATALOG_COLS.map((col) => {
+          const value = row[index.get(col) ?? -1];
+          return [col, TIMING_COLS.has(col) ? (value ?? null) : value];
+        }),
+      ) as unknown as CatalogItem,
   );
 }
 

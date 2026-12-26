@@ -1,4 +1,4 @@
-/** Deep-linkable item detail view: KPIs, vendor floor, 7-day chart, order book, watchlist handoff. */
+/** Deep-linkable item detail view: KPIs, best times, vendor floor, 7-day chart, order book, watchlist handoff. */
 import { useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 import {
@@ -12,9 +12,10 @@ import {
   itemKind,
   vendorAhFloor,
 } from "../lib/market";
-import { formatMoney } from "../lib/money";
 import { Link } from "../lib/router";
 import type { CatalogItem, ItemShardPayload } from "../types/ah";
+import { Money } from "../components/Money";
+import { BestTimesCard } from "../components/market/BestTimesCard";
 import { OrderBookLadder } from "../components/market/OrderBookLadder";
 import { PriceHistoryChart } from "../components/market/PriceHistoryChart";
 import "../styles/market.css";
@@ -139,7 +140,8 @@ export function ItemDetail({ id }: { id: string }) {
     );
   }
 
-  const qualityClass = `mkt-q-${item?.quality ? item.quality.toUpperCase() : "UNKNOWN"}`;
+  const quality = item?.quality ? item.quality.toUpperCase() : "UNKNOWN";
+  const qualityClass = `mkt-q-${quality}`;
   const kind = item ? itemKind(item) : null;
   const pct = item ? deltaPct(item) : null;
   const floor = item ? vendorAhFloor(item.sell_price) : 0;
@@ -156,7 +158,7 @@ export function ItemDetail({ id }: { id: string }) {
         </Link>
       </div>
 
-      <section className="card mkt-detail-head">
+      <section className={`card mkt-detail-head mkt-qbar-${quality}`}>
         <div className="mkt-detail-top">
           <div className="mkt-detail-title-group">
             <div className="mkt-detail-title-row">
@@ -197,14 +199,14 @@ export function ItemDetail({ id }: { id: string }) {
           <div className="mkt-kpis">
             <div className="mkt-kpi">
               <span className="mkt-kpi-label">Current Low30</span>
-              <span className="mkt-kpi-val">{item.low30 > 0 ? formatMoney(item.low30) : "—"}</span>
+              <span className="mkt-kpi-val">{item.low30 > 0 ? <Money copper={item.low30} /> : "—"}</span>
               <span className="mkt-kpi-sub">Depth-weighted low</span>
             </div>
 
             <div className="mkt-kpi">
               <span className="mkt-kpi-label">Min Price</span>
               <span className={`mkt-kpi-val${minLooksBait ? " mkt-price-bait" : ""}`}>
-                {item.min_price > 0 ? formatMoney(item.min_price) : "—"}
+                {item.min_price > 0 ? <Money copper={item.min_price} /> : "—"}
               </span>
               <span className="mkt-kpi-sub">{minLooksBait ? "Possible bait (<75% low30)" : "Cheapest buyout"}</span>
             </div>
@@ -212,7 +214,7 @@ export function ItemDetail({ id }: { id: string }) {
             <div className="mkt-kpi">
               <span className="mkt-kpi-label">7d Median</span>
               <span className="mkt-kpi-val">
-                {item.median_7d !== null && item.median_7d > 0 ? formatMoney(item.median_7d) : "—"}
+                {item.median_7d !== null && item.median_7d > 0 ? <Money copper={item.median_7d} /> : "—"}
               </span>
               <span className="mkt-kpi-sub">
                 {pct !== null ? (
@@ -227,12 +229,12 @@ export function ItemDetail({ id }: { id: string }) {
 
             <div className="mkt-kpi">
               <span className="mkt-kpi-label">Vendor Floor</span>
-              <span className="mkt-kpi-val">{floor > 0 ? formatMoney(floor) : "—"}</span>
+              <span className="mkt-kpi-val">{floor > 0 ? <Money copper={floor} /> : "—"}</span>
               <span className="mkt-kpi-sub">
                 {item.sell_price > 0
                   ? atOrBelowFloor
-                    ? `At/below floor (sell ${formatMoney(item.sell_price)})`
-                    : `Vendor ${formatMoney(item.sell_price)} / 0.95`
+                    ? <>At/below floor (sell <Money copper={item.sell_price} />)</>
+                    : <>Vendor <Money copper={item.sell_price} /> / 0.95</>
                   : "No vendor value"}
               </span>
             </div>
@@ -273,6 +275,8 @@ export function ItemDetail({ id }: { id: string }) {
           </div>
         )}
       </section>
+
+      <BestTimesCard bars={bars} timestamps={state.shard?.timestamps ?? []} fallback={item} />
 
       {state.shardError ? (
         <section className="card mkt-section-card">

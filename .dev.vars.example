@@ -1,8 +1,8 @@
 # Copy to `.dev.vars` (git-ignored) for `npm run dev:edge` = the real Pages Functions on your machine.
-# Production values live in the Pages project settings (README → Cloudflare setup).
+# Production secrets live in the Pages project settings (README → Cloudflare setup); PUBLIC_MARKET is set in wrangler.toml.
 AUTH_PASSWORD=change-me
 AUTH_SECRET=change-me-to-a-random-string-of-at-least-16-chars
-# PUBLIC_MARKET=true
+# PUBLIC_MARKET=false
 # Optional Bearer tokens for scripts/agents (README → Bot access). A token shorter than 32 chars never matches.
 # BOT_TOKEN_READ=
 # BOT_TOKEN_WRITE=

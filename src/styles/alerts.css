@@ -6,6 +6,12 @@
   padding-bottom: 5rem;
 }
 
+/* Grid items must be allowed to shrink, or the wide tables widen their cards past a phone screen. */
+.alerts-page > *,
+.alerts-stack > * {
+  min-width: 0;
+}
+
 .alerts-header {
   display: flex;
   flex-wrap: wrap;
@@ -82,8 +88,8 @@
 
 .alerts-scope-note {
   padding: 0.75rem 1rem;
-  background: rgba(76, 141, 255, 0.08);
-  border: 1px solid rgba(76, 141, 255, 0.35);
+  background: rgba(212, 165, 72, 0.08);
+  border: 1px solid rgba(212, 165, 72, 0.35);
   border-radius: 10px;
   font-size: 0.9rem;
   color: var(--text);
@@ -117,8 +123,8 @@
 }
 
 .alerts-notice-info {
-  background: rgba(76, 141, 255, 0.1);
-  border: 1px solid rgba(76, 141, 255, 0.35);
+  background: rgba(212, 165, 72, 0.1);
+  border: 1px solid rgba(212, 165, 72, 0.35);
 }
 
 .alerts-add-box {
@@ -281,7 +287,7 @@
 
 .alerts-input-invalid {
   border-color: var(--red) !important;
-  outline: 1px solid rgba(255, 92, 92, 0.35);
+  outline: 1px solid rgba(255, 107, 107, 0.35);
 }
 
 .alerts-check {
@@ -333,8 +339,8 @@
 }
 
 .badge-warn {
-  background: rgba(255, 92, 92, 0.16);
-  border-color: rgba(255, 92, 92, 0.6);
+  background: rgba(255, 107, 107, 0.16);
+  border-color: rgba(255, 107, 107, 0.6);
   color: #ffb8b8;
 }
 
@@ -626,7 +632,7 @@
 .alerts-savebar-error {
   display: grid;
   gap: 0.35rem;
-  background: rgba(255, 92, 92, 0.14);
+  background: rgba(255, 107, 107, 0.14);
   border: 1px solid var(--red);
   color: #ffd0d0;
 }

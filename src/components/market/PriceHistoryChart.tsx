@@ -28,10 +28,11 @@ const VOL_TOP = 232;
 const VOL_BOTTOM = 314;
 const VOL_H = VOL_BOTTOM - VOL_TOP;
 
-const COLOR_LOW30 = "#4c8dff";
-const COLOR_MED = "#8b94a7";
-const COLOR_MIN = "#f5b342";
-const COLOR_FLOOR = "#f0c341";
+/** Azeroth palette: Low30 in gold, min in copper, median in stone, the vendor floor in rare blue, volume in emerald / clay. */
+const COLOR_LOW30 = "#f5c85b";
+const COLOR_MED = "#a99b84";
+const COLOR_MIN = "#d8844c";
+const COLOR_FLOOR = "#5aa9ff";
 const COLOR_SOLD = "#3ddc84";
 const COLOR_RELIST = "#e07856";
 
@@ -244,7 +245,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
         </span>
         {vendorFloor > 0 && (
           <span className="mkt-legend-item">
-            <span className="mkt-swatch mkt-swatch-dashed" />
+            <span className="mkt-swatch mkt-swatch-dashed" style={{ borderColor: COLOR_FLOOR }} />
             Vendor floor {formatMoney(vendorFloor)}
             {layout && !layout.showFloorLine && (
               <span> ({vendorFloor < layout.yMin ? "below" : "above"} range)</span>
@@ -327,7 +328,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
                   y1={tick.y}
                   x2={VIEW_W - PAD_R}
                   y2={tick.y}
-                  stroke="#263044"
+                  stroke="#271f17"
                   strokeOpacity="0.7"
                   strokeWidth="1"
                 />
@@ -335,7 +336,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
                   x={PAD_L - 8}
                   y={tick.y + 4}
                   textAnchor="end"
-                  fill="#8b94a7"
+                  fill="#a99b84"
                   fontSize="11"
                 >
                   {tick.label}
@@ -398,14 +399,14 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
             )}
 
             {/* Divider between price & volume panels */}
-            <line x1={PAD_L} y1={VOL_TOP - 8} x2={VIEW_W - PAD_R} y2={VOL_TOP - 8} stroke="#263044" strokeWidth="1" />
-            <text x={PAD_L - 8} y={VOL_TOP + 9} textAnchor="end" fill="#8b94a7" fontSize="10.5">
+            <line x1={PAD_L} y1={VOL_TOP - 8} x2={VIEW_W - PAD_R} y2={VOL_TOP - 8} stroke="#271f17" strokeWidth="1" />
+            <text x={PAD_L - 8} y={VOL_TOP + 9} textAnchor="end" fill="#a99b84" fontSize="10.5">
               {formatCompactCount(layout.maxVol)}
             </text>
-            <text x={PAD_L - 8} y={VOL_BOTTOM} textAnchor="end" fill="#8b94a7" fontSize="10.5">
+            <text x={PAD_L - 8} y={VOL_BOTTOM} textAnchor="end" fill="#a99b84" fontSize="10.5">
               0
             </text>
-            <line x1={PAD_L} y1={VOL_BOTTOM} x2={VIEW_W - PAD_R} y2={VOL_BOTTOM} stroke="#263044" strokeWidth="1" />
+            <line x1={PAD_L} y1={VOL_BOTTOM} x2={VIEW_W - PAD_R} y2={VOL_BOTTOM} stroke="#271f17" strokeWidth="1" />
 
             {/* Stacked volume bars: emerald sold_low on bottom, muted amber-red relist stacked above */}
             {points.map((p, i) => {
@@ -458,7 +459,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
                         ? "end"
                         : "middle"
                 }
-                fill="#8b94a7"
+                fill="#a99b84"
                 fontSize="11"
               >
                 {tick.label}
@@ -473,7 +474,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
                   y1={PRICE_TOP}
                   x2={layout.xOf(activePoint.ts)}
                   y2={VOL_BOTTOM}
-                  stroke="#e6e9f0"
+                  stroke="#efe5d2"
                   strokeOpacity="0.45"
                   strokeWidth="1"
                   strokeDasharray="3 3"
@@ -485,7 +486,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
                   cy={layout.yOf(activePoint.low30)}
                   r="4.2"
                   fill={COLOR_LOW30}
-                  stroke="#0b0e14"
+                  stroke="#0d0b09"
                   strokeWidth="1.5"
                 />
               </g>

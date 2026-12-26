@@ -1,8 +1,19 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api } from "../lib/api";
+import { Link, useRouter } from "../lib/router";
 
-export function Login({ onLogin, notice }: { onLogin: () => void; notice?: string }) {
+interface LoginProps {
+  /** Re-reads the session; resolves once the new cookie state is in React state. */
+  onLogin: () => Promise<void>;
+  /** Same-origin path (already validated) to open after signing in. */
+  next: string;
+  publicMarket: boolean;
+  notice?: string;
+}
+
+export function Login({ onLogin, next, publicMarket, notice }: LoginProps) {
+  const { navigate } = useRouter();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -13,7 +24,8 @@ export function Login({ onLogin, notice }: { onLogin: () => void; notice?: strin
     setError(null);
     try {
       await api.login(password);
-      onLogin();
+      await onLogin();
+      navigate(next, { replace: true });
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 503
@@ -32,7 +44,14 @@ export function Login({ onLogin, notice }: { onLogin: () => void; notice?: strin
   return (
     <form className="card login" onSubmit={submit}>
       <h1>Sign in</h1>
-      <p className="muted">This site is private: market data is read-only and only shown after sign-in.</p>
+      {publicMarket ? (
+        <p className="muted">
+          The Market is open to everyone — browse live prices, order books, and the best times to buy and sell
+          without signing in. Signing in unlocks <strong>Alerts &amp; Rules</strong>: your watchlist and alert rules.
+        </p>
+      ) : (
+        <p className="muted">This site is private: market data is read-only and only shown after sign-in.</p>
+      )}
       {notice && (
         <div role="alert" className="banner">
           {notice}
@@ -57,6 +76,11 @@ export function Login({ onLogin, notice }: { onLogin: () => void; notice?: strin
       <button type="submit" className="btn btn-primary" disabled={busy || !password}>
         {busy ? "Signing in…" : "Sign in"}
       </button>
+      {publicMarket && (
+        <Link to="/" className="mkt-back">
+          ← Back to Market
+        </Link>
+      )}
     </form>
   );
 }

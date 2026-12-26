@@ -1,5 +1,6 @@
-/** Polls `GET /api/market/ops` once a minute (the API's max-age) and turns it into a green/amber/red freshness signal. */
+/** Polls `GET /api/admin/ops` when signed in or `GET /api/market/ops` otherwise and turns it into a green/amber/red freshness signal. */
 import { useEffect, useState } from "react";
+import { redactPublicOps } from "../../functions/_lib/ops";
 import { ApiError, api } from "./api";
 import type { OpsPayload } from "../types/ah";
 
@@ -33,15 +34,25 @@ export function formatAge(seconds: number): string {
 const describe = (err: unknown): string =>
   err instanceof ApiError && err.status === 404 ? "ops snapshot not published yet" : err instanceof Error ? err.message : String(err);
 
-export function useOps(enabled: boolean): Ops {
+export function fetchOps(authenticated: boolean): Promise<OpsPayload> {
+  return authenticated ? api.adminOps() : api.ops();
+}
+
+export function useOps(enabled: boolean, authenticated = false): Ops {
   const [ops, setOps] = useState<Ops>({ data: null, error: null });
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setOps({ data: null, error: null });
+      return;
+    }
+    if (!authenticated) {
+      setOps((prev) => (prev.data ? { ...prev, data: redactPublicOps(prev.data) ?? null } : prev));
+    }
     let timer: number | undefined;
     let alive = true;
     const tick = async () => {
       try {
-        const data = await api.ops();
+        const data = await fetchOps(authenticated);
         if (alive) setOps({ data, error: null });
       } catch (err) {
         if (alive) setOps((prev) => ({ ...prev, error: describe(err) }));
@@ -54,7 +65,7 @@ export function useOps(enabled: boolean): Ops {
       alive = false;
       clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, authenticated]);
   return ops;
 }
 

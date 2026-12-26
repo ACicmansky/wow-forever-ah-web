@@ -29,10 +29,10 @@
         "enabled": true
       },
       {
-        "item_id": 11186,
-        "name": "Red Power Crystal",
-        "max_unit_copper": 750,
-        "min_depth": 40,
+        "item_id": 117,
+        "name": "Tough Jerky",
+        "max_unit_copper": 45,
+        "min_depth": 500,
         "enabled": true
       },
       {
@@ -43,11 +43,11 @@
         "enabled": true
       },
       {
-        "item_id": 273113,
-        "name": "Blueprint: Master Forge",
-        "max_unit_copper": 160000,
-        "min_depth": 1,
-        "enabled": true
+        "item_id": 13468,
+        "name": "Black Lotus",
+        "max_unit_copper": 90000,
+        "min_depth": 5,
+        "enabled": false
       }
     ],
     "big_ticket": {

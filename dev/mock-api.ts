@@ -1,7 +1,8 @@
 /**
  * Local-dev stand-in for the Pages Functions (no Cloudflare account, no wrangler): `npm run dev` serves
  * `fixtures/*.json` through the same `/api/*` contract — gzipped pass-through, cookie login, 401s.
- * Password: DEV_AUTH_PASSWORD (default "dev"). DEV_PUBLIC_MARKET=true opens the market like PUBLIC_MARKET.
+ * Password: DEV_AUTH_PASSWORD (default "dev"). The market is open like PUBLIC_MARKET=true unless
+ * DEV_PUBLIC_MARKET=false (mirrors production, where wrangler.toml sets PUBLIC_MARKET = "true").
  * Bearers: DEV_BOT_TOKEN_READ / DEV_BOT_TOKEN_WRITE, same scopes and ≥32-char rule as the real Functions.
  */
 import { readFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { gzipSync } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
 import { MAX_CONFIG_BYTES, parseConfigWriteBody, prepareConfigSave } from "../functions/_lib/config-validation.ts";
+import { redactPublicOps } from "../functions/_lib/ops.ts";
 
 type Next = (err?: unknown) => void;
 type Req = IncomingMessage;
@@ -16,13 +18,14 @@ type Res = ServerResponse;
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const PASSWORD = process.env.DEV_AUTH_PASSWORD ?? "dev";
-const PUBLIC = process.env.DEV_PUBLIC_MARKET === "true";
+const PUBLIC = (process.env.DEV_PUBLIC_MARKET ?? "true") === "true";
 const COOKIE = "ah_session=dev";
 const TOKEN_READ = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
 const TOKEN_WRITE = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";
 /** route tail (`items:3`, `alert-candidates`) → fixture file name; colons are not file-name safe. */
-const FIXTURE_OF: Record<string, string> = { ops: "ops", catalog: "catalog", "alert-candidates": "alert-candidates" };
-for (let shard = 0; shard < 16; shard++) FIXTURE_OF[`items:${shard}`] = `items-${shard}`;
+const MARKET_FIXTURES: Record<string, string> = { ops: "ops", catalog: "catalog" };
+for (let shard = 0; shard < 16; shard++) MARKET_FIXTURES[`items:${shard}`] = `items-${shard}`;
+const ADMIN_FIXTURES: Record<string, string> = { ops: "ops", "alert-candidates": "alert-candidates" };
 
 function send(res: Res, status: number, body: string | Buffer, headers: Record<string, string> = {}): void {
   res.statusCode = status;
@@ -145,14 +148,29 @@ export function mockApi(): Plugin {
           const file = currentConfig();
           return file ? reply(200, file) : reply(404, '{"error":"not_found","key":"config:alerts"}');
         }
+        const table = market ? MARKET_FIXTURES : admin ? ADMIN_FIXTURES : null;
         const key = url.pathname.replace(/^\/api\/(market|admin)\//, "").replace("/", ":"); // items/3 → items:3
-        const file = readFixture(FIXTURE_OF[key]);
+        const file = table ? readFixture(table[key]) : null;
         if (!file) return reply(404, JSON.stringify({ error: "not_found", key }));
-        const body = key === "ops" ? freshOps(file) : file;
+        if (req.method && req.method !== "GET" && req.method !== "HEAD") {
+          return reply(405, '{"error":"method_not_allowed"}', { Allow: "GET, HEAD" });
+        }
+        let body = key === "ops" ? freshOps(file) : file;
+        if (market && key === "ops") {
+          const redacted = redactPublicOps(JSON.parse(body));
+          if (!redacted) return reply(502, '{"error":"invalid_ops_payload"}');
+          body = JSON.stringify(redacted);
+        }
         const gzip = (req.headers["accept-encoding"] ?? "").includes("gzip");
         return reply(200, gzip ? gzipSync(body) : body, {
           ...(gzip ? { "Content-Encoding": "gzip" } : {}),
-          "Cache-Control": market ? (PUBLIC ? "public, max-age=60" : "private, max-age=60") : "no-store",
+          "Cache-Control": market
+            ? PUBLIC
+              ? "public, max-age=60"
+              : "private, max-age=60"
+            : key === "ops"
+              ? "private, no-store"
+              : "no-store",
         });
       });
     },

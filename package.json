@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Private-first (public-ready) WoW Forever Auction House market browser and phone alert rules frontend on Cloudflare Pages + Workers KV.",
+  "description": "WoW Forever Auction House market browser (public by default) with password-protected phone alert rules on Cloudflare Pages + Workers KV.",
   "scripts": {
     "dev": "vite",
     "dev:edge": "npm run build && wrangler pages dev dist",

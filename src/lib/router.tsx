@@ -4,6 +4,7 @@ import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
 
 interface RouterValue {
   path: string;
+  search: string; // the query string with its `?`, or ""
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
@@ -12,19 +13,20 @@ const RouterContext = createContext<RouterValue | null>(null);
 /** `/alerts/` is `/alerts`; the root keeps its slash. */
 const normalize = (path: string): string => path.replace(/\/+$/, "") || "/";
 const currentPath = (): string => normalize(window.location.pathname);
+const currentSearch = (): string => window.location.search;
 
 export function Router({ children }: { children: ReactNode }) {
-  const [path, setPath] = useState(currentPath);
+  const [route, setRoute] = useState({ path: currentPath(), search: currentSearch() });
   useEffect(() => {
-    const onPop = () => setPath(currentPath());
+    const onPop = () => setRoute({ path: currentPath(), search: currentSearch() });
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     window.history[options?.replace ? "replaceState" : "pushState"](null, "", to);
-    setPath(currentPath());
+    setRoute({ path: currentPath(), search: currentSearch() });
   }, []);
-  const value = useMemo(() => ({ path, navigate }), [path, navigate]);
+  const value = useMemo(() => ({ ...route, navigate }), [route, navigate]);
   return createElement(RouterContext.Provider, { value }, children);
 }
 
@@ -73,4 +75,31 @@ export function Navigate({ to }: { to: string }) {
   const { navigate } = useRouter();
   useEffect(() => navigate(to, { replace: true }), [to, navigate]);
   return null;
+}
+
+const SCHEME = /[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const DUMMY_ORIGIN = "https://example.invalid";
+
+/**
+ * The `next` of `/login?next=…`: only a same-origin path with optional query (`/alerts?add=12359`), never
+ * `//host`, `/\host`, a backslash, control characters, or anything with a URL scheme — anything else is null
+ * so the caller falls back to its own default instead of redirecting off-site.
+ */
+export function safeNextPath(raw: string | null | undefined): string | null {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || CONTROL_CHARS.test(raw) || SCHEME.test(raw)) {
+    return null;
+  }
+  try {
+    if (new URL(raw, DUMMY_ORIGIN).origin !== DUMMY_ORIGIN) return null;
+  } catch {
+    return null;
+  }
+  return raw;
+}
+
+/** `/login?next=<path and query>` for a same-origin path; the bare `/login` when `next` is not safe. */
+export function loginPath(next: string): string {
+  const safe = safeNextPath(next);
+  return safe ? `/login?next=${encodeURIComponent(safe)}` : "/login";
 }
