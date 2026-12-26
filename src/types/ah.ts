@@ -85,6 +85,9 @@ export const CATALOG_COLS = [
   "best_buy_pct", // % vs the 7d median effective price, 1 decimal
   "best_sell_hour",
   "best_sell_pct",
+  // Optional trailing 24 h reference + Blizzard icon (same tail rule): an older snapshot lacks both.
+  "median_24h", // exact median of min_price over the trailing 24 h priced bars; null without one
+  "icon", // Blizzard render CDN stem ("132889") or full render.worldofwarcraft.com URL; null until backfilled
 ] as const;
 
 export type CatalogCol = (typeof CATALOG_COLS)[number];
@@ -118,16 +121,27 @@ export interface CatalogItem {
   best_buy_pct: number | null;
   best_sell_hour: number | null;
   best_sell_pct: number | null;
+  median_24h: number | null; // absent (older snapshot) or unpriced → null
+  icon: string | null; // resolve with `resolveIconUrl` (src/lib/icons.ts); "" (no icon) → null there
 }
 
 export interface CatalogPayload {
   schema_version: 1;
   generated_at: GeneratedAt;
+  /** `https://render.worldofwarcraft.com/forever-{region}/icons/56` — optional: older snapshots omit it. */
+  icon_base_url?: string;
   cols: string[];
   rows: unknown[][];
 }
 
-const TIMING_COLS = new Set<string>(["best_buy_hour", "best_buy_pct", "best_sell_hour", "best_sell_pct"]);
+const OPTIONAL_COLS = new Set<string>([
+  "best_buy_hour",
+  "best_buy_pct",
+  "best_sell_hour",
+  "best_sell_pct",
+  "median_24h",
+  "icon",
+]);
 
 /** Typed view of every catalog row (trusted: it comes from our own exporter, so values are not re-validated). */
 export function catalogItems(payload: CatalogPayload): CatalogItem[] {
@@ -137,7 +151,7 @@ export function catalogItems(payload: CatalogPayload): CatalogItem[] {
       Object.fromEntries(
         CATALOG_COLS.map((col) => {
           const value = row[index.get(col) ?? -1];
-          return [col, TIMING_COLS.has(col) ? (value ?? null) : value];
+          return [col, OPTIONAL_COLS.has(col) ? (value ?? null) : value];
         }),
       ) as unknown as CatalogItem,
   );
@@ -156,6 +170,91 @@ export interface ItemShardPayload {
   cols: string[];
   bars: Record<string, Bar[]>; // "<item_id>" → bars
   books: Record<string, [number, number][]>; // "<item_id>" → newest order-book ladder [unit_price, qty]
+}
+
+/** One row of the public `deals` board: the item, its Blizzard icon, the going (buy) price, and liquidity context. */
+interface DealBase {
+  item_id: number;
+  name: string | null;
+  quality: string | null;
+  icon: string | null;
+  buy_price: number;
+  supply: number;
+  demand_conf: DemandConfidence;
+}
+
+/** Buy under a reference, exit there: vendor the item (`vendor_floor`, certain) or resell at the 7-day median (`median_7d`). */
+export interface BuyResellDeal extends DealBase {
+  ref_price: number; // copper: the vendor AH floor or the 7d median
+  ref_kind: "vendor_floor" | "median_7d";
+  discount_pct: number; // (ref − buy) / ref, 1 decimal
+  net_profit: number; // copper after the 5% AH cut (vendor exits have no cut)
+  margin_pct: number; // net / buy, 1 decimal
+  sold_low_day: number;
+  dos: number | null;
+  relist_noise: number | null;
+  best_buy_hour: number | null;
+  best_buy_pct: number | null;
+  best_sell_hour: number | null;
+  best_sell_pct: number | null;
+  is_instant_buy: boolean;
+}
+
+export interface DisenchantMat {
+  item_id: number;
+  name: string | null;
+  chance: number; // 0..1
+  avg_qty: number;
+  unit_price: number;
+  expected_value: number; // gross: chance × avg_qty × unit_price (de_value = floor(sum × 0.95))
+}
+
+/** An Uncommon / Rare weapon or armor whose expected disenchant loot beats its price. */
+export interface DisenchantDeal extends DealBase {
+  item_level: number;
+  de_value: number;
+  net_profit: number;
+  margin_pct: number;
+  mats: DisenchantMat[];
+}
+
+export interface CraftMat {
+  item_id: number;
+  name: string | null;
+  qty: number;
+  unit_price: number;
+  source: "ah" | "subcraft"; // subcraft = cheaper to make from the recipe pool than to buy
+}
+
+/** A known recipe whose output, sold conservatively, clears its reagent cost (and deposit on gear). */
+export interface CraftDeal {
+  recipe_id: string;
+  output_item_id: number;
+  name: string;
+  quality: string | null;
+  icon: string | null;
+  profession: string;
+  mat_cost: number;
+  sale_price: number;
+  net_profit: number;
+  margin_pct: number;
+  sold_low_day: number;
+  dos: number | null;
+  demand_conf: DemandConfidence;
+  best_sell_hour: number | null;
+  mats: CraftMat[];
+}
+
+/** KV key `deals`: the public Buy & Resell / Disenchant / Crafts boards over the catalog rows. */
+export interface DealsPayload {
+  schema_version: 1;
+  generated_at: GeneratedAt;
+  latest_snapshot_ts: number;
+  house_id: number;
+  counts: { buy_resell: number; disenchant: number; crafts: number; recipes: number };
+  buy_resell: BuyResellDeal[];
+  disenchant: DisenchantDeal[];
+  crafts: CraftDeal[];
 }
 
 /** A fired alert — `_alert_payload` in `tools/ah_alerts.py` plus the rule-specific detail keys. */

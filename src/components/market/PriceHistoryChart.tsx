@@ -1,4 +1,4 @@
-/** Zero-dependency interactive SVG chart: 7-day price lines + vendor floor + sold-low vs relist volume bars. */
+/** Zero-dependency interactive SVG chart: 7-day price lines + vendor floor + sold-low vs relist volume bars. The range is controlled by the page (it lives in the URL). */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { filterBarsByRange } from "../../lib/market";
@@ -10,6 +10,8 @@ interface PriceHistoryChartProps {
   bars: readonly Bar[];
   timestamps: readonly number[];
   vendorFloor: number;
+  range: ChartRange;
+  onRangeChange: (range: ChartRange) => void;
 }
 
 const RANGES: ChartRange[] = ["24h", "3d", "7d"];
@@ -79,8 +81,7 @@ function linePath(points: readonly ChartPoint[], xOf: (ts: number) => number, yO
   return points.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(p.ts).toFixed(1)},${yOf(pick(p)).toFixed(1)}`).join(" ");
 }
 
-export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistoryChartProps) {
-  const [range, setRange] = useState<ChartRange>("7d");
+export function PriceHistoryChart({ bars, timestamps, vendorFloor, range, onRangeChange }: PriceHistoryChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const gradId = useId();
@@ -222,7 +223,7 @@ export function PriceHistoryChart({ bars, timestamps, vendorFloor }: PriceHistor
               type="button"
               className="mkt-seg-btn"
               aria-pressed={range === r}
-              onClick={() => setRange(r)}
+              onClick={() => onRangeChange(r)}
             >
               {r}
             </button>

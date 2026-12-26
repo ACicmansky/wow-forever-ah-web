@@ -1,4 +1,4 @@
-/** Minimal History-API router: `/`, `/item/:id`, `/alerts`, `/login` without a routing dependency. */
+/** Minimal History-API router: `/`, `/item/:id`, `/deals`, `/alerts`, `/login` without a routing dependency. */
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
 
@@ -10,10 +10,10 @@ interface RouterValue {
 
 const RouterContext = createContext<RouterValue | null>(null);
 
-/** `/alerts/` is `/alerts`; the root keeps its slash. */
+/** `/alerts/` is `/alerts`; the root keeps its slash. Off the page (SSR, tests) the location is the bare root. */
 const normalize = (path: string): string => path.replace(/\/+$/, "") || "/";
-const currentPath = (): string => normalize(window.location.pathname);
-const currentSearch = (): string => window.location.search;
+const currentPath = (): string => (typeof window === "undefined" ? "/" : normalize(window.location.pathname));
+const currentSearch = (): string => (typeof window === "undefined" ? "" : window.location.search);
 
 export function Router({ children }: { children: ReactNode }) {
   const [route, setRoute] = useState({ path: currentPath(), search: currentSearch() });

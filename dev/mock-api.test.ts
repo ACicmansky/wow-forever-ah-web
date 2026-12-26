@@ -301,3 +301,23 @@ test("mock tooltip follows the market gate in any letter case: private needs the
   expect(mixedCase.headers["Content-Encoding"]).toBe("gzip");
   expect(mixedCase.headers["Cache-Control"]).toBe("public, max-age=60");
 });
+
+test("mock /api/market/deals serves fixtures/deals.json gzipped like the KV key, and follows the market gate", async () => {
+  const handler = mockMiddleware();
+  const res = await request(handler, "GET", "/api/market/deals", "", { "accept-encoding": "gzip" });
+  expect(res.status).toBe(200);
+  expect(res.headers["Content-Type"]).toBe("application/json");
+  expect(res.headers["Content-Encoding"]).toBe("gzip");
+  expect(res.headers["Cache-Control"]).toBe("public, max-age=60");
+  const payload = JSON.parse(gunzipSync(res.raw!).toString("utf8")) as { schema_version: number; counts: Record<string, number>; buy_resell: unknown[] };
+  expect(payload.schema_version).toBe(1);
+  expect(payload.counts.buy_resell).toBe(payload.buy_resell.length);
+  // Only GET/HEAD, like a Pages Function that exports onRequestGet alone.
+  const wrongMethod = await request(handler, "POST", "/api/market/deals");
+  expect(wrongMethod.status).toBe(405);
+  const closed = await middlewareWithPublicMarket("false");
+  expect((await request(closed, "GET", "/API/MARKET/DEALS")).status).toBe(401);
+  const signedIn = await request(closed, "GET", "/API/MARKET/DEALS", "", { cookie: "ah_session=dev" });
+  expect(signedIn.status).toBe(200);
+  expect(signedIn.headers["Cache-Control"]).toBe("private, max-age=60");
+});

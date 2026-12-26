@@ -3,6 +3,7 @@ import { onRequest as middleware } from "../functions/_middleware";
 import { onRequestGet as tooltip } from "../functions/api/market/tooltip";
 import { onRequestGet as ops } from "../functions/api/market/ops";
 import { onRequestGet as catalog } from "../functions/api/market/catalog";
+import { onRequestGet as deals } from "../functions/api/market/deals";
 import { onRequestGet as shard } from "../functions/api/market/items/[shard]";
 import { onRequestGet as adminOps } from "../functions/api/admin/ops";
 import { onRequestGet as candidates } from "../functions/api/admin/alert-candidates";
@@ -55,6 +56,87 @@ const TOOLTIP = `${ORIGIN}/api/market/tooltip`;
 const TOOLTIP_GZ = await gzipText(
   'ForeverAHTooltip_Data = {\n  v = 1,\n  generatedAt = "2026-12-19T18:44:55Z",\n  houseId = 111,\n  items = {\n    [25] = { min_price = 985, low30 = 1000, median_7d = 9 },\n  },\n}\n',
 );
+
+const DEALS = `${ORIGIN}/api/market/deals`;
+
+/** A `deals` payload shaped like the exporter's `build_deals`. */
+const DEALS_PAYLOAD = {
+  schema_version: 1,
+  generated_at: "2026-12-19T18:44:55Z",
+  latest_snapshot_ts: 1797703374,
+  house_id: 111,
+  counts: { buy_resell: 1, disenchant: 0, crafts: 0, recipes: 14 },
+  buy_resell: [
+    {
+      item_id: 13468,
+      name: "Black Lotus",
+      quality: "UNCOMMON",
+      icon: "132889",
+      buy_price: 90000,
+      supply: 781,
+      demand_conf: "HIGH",
+      ref_price: 102352,
+      ref_kind: "median_7d",
+      discount_pct: 12.1,
+      net_profit: 7234,
+      margin_pct: 8.0,
+      sold_low_day: 2107.92,
+      dos: 0.4,
+      relist_noise: 0.11,
+      best_buy_hour: 5,
+      best_buy_pct: -22.1,
+      best_sell_hour: 19,
+      best_sell_pct: 18.7,
+      is_instant_buy: false,
+    },
+  ],
+  disenchant: [],
+  crafts: [],
+};
+const DEALS_GZ = await gzipJson(DEALS_PAYLOAD);
+
+test("GET /api/market/deals streams the stored gzip bytes untouched, cached like the market", async () => {
+  for (const [overrides, cache] of [
+    [{}, "private, max-age=60"],
+    [{ PUBLIC_MARKET: "true" }, "public, max-age=60"],
+  ] as const) {
+    const res = await deals(ctx(testEnv({ deals: DEALS_GZ }, overrides), { url: DEALS }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/json");
+    expect(res.headers.get("Content-Encoding")).toBe("gzip");
+    expect(res.headers.get("Cache-Control")).toBe(cache);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(DEALS_GZ)); // never parsed or re-encoded
+  }
+});
+
+test("GET /api/market/deals is a clean 404 naming the key until the next export publishes `deals`", async () => {
+  const res = await deals(ctx(testEnv({ catalog: GZ }, { PUBLIC_MARKET: "true" }), { url: DEALS }));
+  expect(res.status).toBe(404);
+  expect(res.headers.get("Content-Type")).toBe("application/json");
+  expect(res.headers.get("Content-Encoding")).toBeNull();
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ error: "not_found", key: "deals" });
+});
+
+test("/api/market/deals is gated exactly like the other market routes, in any letter case", async () => {
+  const open = testEnv({ deals: DEALS_GZ }, { PUBLIC_MARKET: "true" });
+  for (const url of [DEALS, `${ORIGIN}/API/MARKET/DEALS`, `${ORIGIN}/api/Market/Deals`]) {
+    expect(await (await middleware(ctx(open, { url }))).text(), url).toBe("next");
+  }
+  for (const overrides of [{}, { PUBLIC_MARKET: "false" }]) {
+    const closed = testEnv({ deals: DEALS_GZ }, overrides);
+    for (const url of [DEALS, `${ORIGIN}/API/MARKET/DEALS`]) {
+      const anonymous = await middleware(ctx(closed, { url }));
+      expect(anonymous.status, url).toBe(401);
+      expect(await anonymous.json()).toEqual({ error: "unauthorized" });
+      expect(await (await middleware(ctx(closed, { url, cookie: await signIn(closed) }))).text(), url).toBe("next");
+    }
+    const res = await deals(ctx(closed, { url: `${ORIGIN}/API/MARKET/DEALS`, cookie: await signIn(closed) }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Encoding")).toBe("gzip");
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=60");
+  }
+});
 
 test("catalog / items / admin ops / alert-candidates stream the stored gzip bytes untouched", async () => {
   const env = testEnv({ ops: OPS_GZ, catalog: GZ, "items:15": GZ, alert_candidates: GZ });

@@ -67,6 +67,12 @@ export function round1(x: number): number {
 /** Smaller of the two ways round the 24-hour ring between two hours. */
 export const ringDistance = (a: number, b: number): number => Math.min((b - a + 24) % 24, (a - b + 24) % 24);
 
+/** Whether the 3-hour window starting at `startHour` (UTC hour 0..23) covers `utcHour`; 22 covers 22, 23 and 0. */
+export function inUtcWindow(utcHour: number, startHour: number): boolean {
+  if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) return false;
+  return (((utcHour - startHour) % 24) + 24) % 24 < WINDOW_HOURS;
+}
+
 /** A candidate (buy, sell) pair of windows. */
 export interface WindowPair {
   buy: WindowStat;
