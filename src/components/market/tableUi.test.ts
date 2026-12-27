@@ -354,6 +354,62 @@ describe("ColumnHeader", () => {
     await ui.unmount();
   });
 
+  test("layout-clamp scroll when filtering shrinks the table keeps the popover open, while a real user scroll closes it", async () => {
+    let wrapWidth = 1557;
+    let wrapLeft = 60;
+    let wrapEl: HTMLDivElement | null = null;
+    let barEl: HTMLDivElement | null = null;
+    const renderTree = (values: FilterState) =>
+      h(
+        "div",
+        null,
+        h("div", {
+          className: "mkt-top-scroll",
+          ref: (node: HTMLDivElement | null) => {
+            barEl = node;
+          },
+        }),
+        h(
+          "div",
+          {
+            className: "mkt-table-wrap",
+            ref: (node: HTMLDivElement | null) => {
+              wrapEl = node;
+              if (node) {
+                Object.defineProperty(node, "scrollWidth", { configurable: true, get: () => wrapWidth });
+                Object.defineProperty(node, "scrollLeft", { configurable: true, get: () => wrapLeft });
+              }
+            },
+          },
+          h(ColumnFilterPopover, { label: "Demand", filters: [col("demand_conf").filters![0]!], values, onChange: () => {} }),
+        ),
+      );
+    const ui = await mount(renderTree({}));
+    const trigger = ui.container.querySelector("button.mkt-filter-btn")!;
+    await click(trigger);
+    expect(document.querySelector(".mkt-popover")).not.toBeNull();
+
+    // A scroll event on an unrelated sibling container (e.g. synced TopScrollbar) never closes the popover.
+    await fire(barEl!, new window.Event("scroll"));
+    expect(document.querySelector(".mkt-popover")).not.toBeNull();
+
+    // Filtering narrows the table (e.g. to zero rows), shrinking wrap.scrollWidth and clamping wrap.scrollLeft.
+    wrapWidth = 1301;
+    wrapLeft = 0;
+    await ui.render(renderTree({ demand: ["LOW"] }));
+    await fire(wrapEl!, new window.Event("scroll"));
+    expect(document.querySelector(".mkt-popover")).not.toBeNull();
+
+    // Once the layout-clamp frame settles, a genuine user scroll of the table container closes the popover.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    wrapLeft = 40;
+    await fire(wrapEl!, new window.Event("scroll"));
+    expect(document.querySelector(".mkt-popover")).toBeNull();
+    await ui.unmount();
+  });
+
   test("no Apply for a timing spec with only its two toggles; the money and percent keyboards keep their letters and minus", async () => {
     const sell = BUY_RESELL_COLUMNS.find((c) => c.key === "best_sell_hour")!.filters!; // no % accessor
     const ui = await popover(sell as readonly ColumnFilter<any>[], {}, "Best Sell");

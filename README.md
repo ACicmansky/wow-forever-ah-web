@@ -90,7 +90,7 @@ in the shard, so older snapshots still get a figure.
 ## Preset views & shareable URLs
 
 The whole Market view lives in the URL, so a copied link reopens the same list. `src/lib/url.ts` mirrors the
-search (`q`), kind (`kind`), demand (`demand`, e.g. `MED%2B`), quality (`quality`), random-suffix visibility
+search (`q`), kind (`kind`), demand (`demand`, e.g. `MED%2B`, `LOW`, `HIGH%2CLOW`), quality (`quality`), random-suffix visibility
 (`random=0` shows them), the **Starred** filter (`starred=1`), the active preset (`preset`), the sort (`sort`,
 `dir`), and the page (`page`) through `history.replaceState`; defaults are omitted so the bare `/` is the default
 view, invalid values fall back to their defaults, and `dir` is left out when it is the picked column's own
@@ -150,23 +150,23 @@ added to the header, so the table never grows. The control matches the column's 
 | Money (Low30, Min, 7d Med, Buy At, DE Value, Mat Cost, Net Profit …) | Min / Max typed as WoW money: `50s`, `2g 50s`, `12s 30c`, `1.5g`, `500c`, or a plain number meaning gold (`10` = `10g`) | on **Apply** or Enter; anything else (negative, mixed-up units) gets an inline error |
 | Number (Supply, Sold/day, DoS, iLvl, Relist) | Min / Max; whole numbers only where the column counts | on **Apply** or Enter |
 | Percent (vs 7d, Discount, Margin) | Min / Max, negative allowed | on **Apply** or Enter |
-| Verdict, Profession, Reference (Vendor Floor / 7d Median) | checkboxes | at once |
+| Verdict, Demand, Profession, Reference (Vendor Floor / 7d Median) | checkboxes | at once |
 | Best Buy / Best Sell | **Active now** and **Has timing** toggles, plus a % range where the column has one | toggles at once, the range on **Apply** |
 | Item / Craft | text | as you type |
 | Materials / Reagents | text — matches any material's or reagent's name or item ID | as you type |
 
 A bound with no price behind it (a dash in the cell) never matches, so `≤ 5g` really means priced under 5g.
 The Buy & Resell `Discount` bounds use the sign the cells show: `Max: -20` means at least 20 % off.
-Every active filter becomes a removable chip above the table (`Low30: ≤ 5g`, `Verdict: GREAT BUY, GOOD BUY`,
+Every active filter becomes a removable chip above the table (`Low30: ≤ 5g 00s`, `Verdict: GREAT BUY, GOOD BUY`,
 `Best Sell: Active now · ≤ -10%`) with a **Clear all**; **Reset column** in the popover clears that column's
-filter and custom width and is disabled while it has nothing to reset. Escape or a click outside closes the popover and returns focus to
-the funnel; it is kept inside the viewport (the rightmost columns open right-aligned) and never fetches — it
-works on the rows already on screen. An existing bound reopens in the input exactly as it was entered (money as
-WoW coins), so it always parses straight back. The Market's **Item** search box and **Demand** segmented bar
-stay where they were.
+filter and custom width and is disabled while it has nothing to reset. Escape (returning focus to the funnel),
+a click outside, focus leaving, or user scrolling of the page/table closes the popover; it is kept inside the
+viewport (the rightmost columns open right-aligned) and never fetches — it works on the rows already on screen.
+An existing bound reopens in the input in a form that parses straight back (money as WoW coins, percents as
+bare numbers). The Market's **Item** search box and **Demand** segmented bar stay where they were.
 
 On **Market** the column filters live in the URL like everything else (`src/lib/columnFilters.ts`):
-`verdict=GREAT+BUY,GOOD+BUY` (the verdicts themselves), `low30_min=2000&low30_max=50000` (whole copper),
+`verdict=GREAT+BUY%2CGOOD+BUY` (the verdicts themselves), `low30_min=2000&low30_max=50000` (whole copper),
 `min_price_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
 `sold_min=50`, `dos_max=3.5`, `relist_min=2`. Defaults stay off the URL, picks are written in option order
 (canonical), only well-formed values are read back (junk numbers, unknown options, flags other than `1`,
@@ -308,7 +308,7 @@ src/lib/tablePrefs.ts            per-table column preferences (hidden columns, c
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
 src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
-src/lib/deals.ts                Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
+src/lib/deals.ts                 Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
 src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals
 src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)

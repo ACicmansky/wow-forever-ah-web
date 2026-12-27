@@ -330,7 +330,7 @@ export function Market() {
             ))}
           </div>
 
-            <div className="mkt-seg" role="group" aria-label="Demand confidence">
+          <div className="mkt-seg" role="group" aria-label="Demand confidence">
             {DEMAND_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -478,80 +478,80 @@ export function Market() {
                   </td>
                 </tr>
               )}
-                  {visibleRows.map((item) => {
-                    const kind = itemKind(item);
-                    const pct = deltaPct(item);
-                    const name = itemDisplayName(item);
-                    const verdict = verdictForItem(item);
-                    const minLooksBait = item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
-                    // One cell per column key; hidden columns are simply not rendered.
-                    const cells: Record<(typeof MARKET_COLUMNS)[number]["key"], ReactNode> = {
-                      name: (
-                        <HoverTooltip className="mkt-item-cell" content={<ItemTooltipCard item={item} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
-                          <ItemIcon icon={item.icon} quality={item.quality} iconBaseUrl={iconBaseUrl} />
-                          <span className={`mkt-badge mkt-kind-${kind}`}>{kind}</span>
-                          <Link
-                            to={`/item/${item.item_id}`}
-                            className={`mkt-item-link ${qualityClass(item.quality)}`}
-                          >
-                            {name}
-                          </Link>
-                          <span className="mkt-item-id">#{item.item_id}</span>
-                        </HoverTooltip>
-                      ),
-                      verdict: (
-                        <span
-                          title={
-                            verdict
-                              ? describeVerdict(verdict, effectivePrice(item), item.median_7d, item.sell_price, item.median_24h)
-                              : verdictPct(effectivePrice(item), item.median_7d) === null
-                                ? "No verdict: no live listing or no 7-day baseline"
-                                : undefined
-                          }
+              {visibleRows.map((item) => {
+                const kind = itemKind(item);
+                const pct = deltaPct(item);
+                const name = itemDisplayName(item);
+                const verdict = verdictForItem(item);
+                const minLooksBait = item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
+                // One cell per column key; hidden columns are simply not rendered.
+                const cells: Record<(typeof MARKET_COLUMNS)[number]["key"], ReactNode> = {
+                  name: (
+                    <HoverTooltip className="mkt-item-cell" content={<ItemTooltipCard item={item} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
+                      <ItemIcon icon={item.icon} quality={item.quality} iconBaseUrl={iconBaseUrl} />
+                      <span className={`mkt-badge mkt-kind-${kind}`}>{kind}</span>
+                      <Link
+                        to={`/item/${item.item_id}`}
+                        className={`mkt-item-link ${qualityClass(item.quality)}`}
+                      >
+                        {name}
+                      </Link>
+                      <span className="mkt-item-id">#{item.item_id}</span>
+                    </HoverTooltip>
+                  ),
+                  verdict: (
+                    <span
+                      title={
+                        verdict
+                          ? describeVerdict(verdict, effectivePrice(item), item.median_7d, item.sell_price, item.median_24h)
+                          : verdictPct(effectivePrice(item), item.median_7d) === null
+                            ? "No verdict: no live listing or no 7-day baseline"
+                            : undefined
+                      }
+                    >
+                      <VerdictBadge verdict={verdict} />
+                    </span>
+                  ),
+                  low30: item.low30 > 0 ? <Money copper={item.low30} /> : "—",
+                  min_price: item.min_price > 0 ? <Money copper={item.min_price} /> : "—",
+                  median_7d: item.median_7d !== null && item.median_7d > 0 ? <Money copper={item.median_7d} /> : "—",
+                  delta_pct:
+                    pct !== null ? <span className={deltaClass(pct)}>{formatDeltaPct(pct)}</span> : <span className="muted">—</span>,
+                  best_buy_pct: <TimingCell hour={item.best_buy_hour} pct={item.best_buy_pct} side="buy" windowLabels={windowLabels} />,
+                  best_sell_pct: <TimingCell hour={item.best_sell_hour} pct={item.best_sell_pct} side="sell" windowLabels={windowLabels} />,
+                  supply: item.supply.toLocaleString(),
+                  sold_low_day: formatRate(item.sold_low_day),
+                  dos: item.dos !== null ? `${item.dos.toFixed(1)}d` : "—",
+                  relist_noise: item.relist_noise !== null ? `${item.relist_noise.toFixed(2)}×` : "—",
+                  demand_conf: <span className={`mkt-dem mkt-dem-${item.demand_conf}`}>{item.demand_conf}</span>,
+                };
+                const cellClass: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
+                  min_price: minLooksBait ? "mkt-price-bait" : undefined,
+                  relist_noise: item.relist_noise !== null && item.relist_noise >= 2 ? "mkt-churn-high" : undefined,
+                };
+                const cellTitle: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
+                  min_price: minLooksBait ? "Min price is >25% below low30 (possible bait)" : undefined,
+                };
+                return (
+                  <tr key={item.item_id} onClick={(e) => handleRowClick(e, item.item_id)}>
+                    <td className="mkt-star-col">
+                      <StarButton itemId={item.item_id} name={name} starred={starredIds.has(item.item_id)} onToggle={toggleStar} />
+                    </td>
+                    {visibleColumns.map((col) => {
+                      const width = colWidth(prefs, col.key, col.primary);
+                      return (
+                        <td
+                          key={col.key}
+                          className={[col.numeric ? "mkt-num" : undefined, cellClass[col.key], width !== null ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}
+                          title={cellTitle[col.key]}
                         >
-                          <VerdictBadge verdict={verdict} />
-                        </span>
-                      ),
-                      low30: item.low30 > 0 ? <Money copper={item.low30} /> : "—",
-                      min_price: item.min_price > 0 ? <Money copper={item.min_price} /> : "—",
-                      median_7d: item.median_7d !== null && item.median_7d > 0 ? <Money copper={item.median_7d} /> : "—",
-                      delta_pct:
-                        pct !== null ? <span className={deltaClass(pct)}>{formatDeltaPct(pct)}</span> : <span className="muted">—</span>,
-                      best_buy_pct: <TimingCell hour={item.best_buy_hour} pct={item.best_buy_pct} side="buy" windowLabels={windowLabels} />,
-                      best_sell_pct: <TimingCell hour={item.best_sell_hour} pct={item.best_sell_pct} side="sell" windowLabels={windowLabels} />,
-                      supply: item.supply.toLocaleString(),
-                      sold_low_day: formatRate(item.sold_low_day),
-                      dos: item.dos !== null ? `${item.dos.toFixed(1)}d` : "—",
-                      relist_noise: item.relist_noise !== null ? `${item.relist_noise.toFixed(2)}×` : "—",
-                      demand_conf: <span className={`mkt-dem mkt-dem-${item.demand_conf}`}>{item.demand_conf}</span>,
-                    };
-                    const cellClass: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
-                      min_price: minLooksBait ? "mkt-price-bait" : undefined,
-                      relist_noise: item.relist_noise !== null && item.relist_noise >= 2 ? "mkt-churn-high" : undefined,
-                    };
-                    const cellTitle: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
-                      min_price: minLooksBait ? "Min price is >25% below low30 (possible bait)" : undefined,
-                    };
-                    return (
-                      <tr key={item.item_id} onClick={(e) => handleRowClick(e, item.item_id)}>
-                        <td className="mkt-star-col">
-                          <StarButton itemId={item.item_id} name={name} starred={starredIds.has(item.item_id)} onToggle={toggleStar} />
+                          {width !== null ? <div className="mkt-col-box" style={{ width }}>{cells[col.key]}</div> : cells[col.key]}
                         </td>
-                        {visibleColumns.map((col) => {
-                          const width = colWidth(prefs, col.key, col.primary);
-                          return (
-                            <td
-                              key={col.key}
-                              className={[col.numeric ? "mkt-num" : undefined, cellClass[col.key], width !== null ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}
-                              title={cellTitle[col.key]}
-                            >
-                              {width !== null ? <div className="mkt-col-box" style={{ width }}>{cells[col.key]}</div> : cells[col.key]}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

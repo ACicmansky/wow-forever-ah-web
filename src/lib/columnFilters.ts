@@ -36,7 +36,7 @@ export interface FilterOption {
 interface FilterBase {
   /** The state and URL key. */
   key: string;
-  /** Chip text prefix, e.g. `Low30` in `Low30 ≤ 5g`. */
+  /** Chip text prefix, e.g. `Low30` in `Low30: ≤ 5g 00s`. */
   label: string;
   /** Shown under the control in the popover when the input needs a rule the cells don't spell out (the sign of a percent). */
   hint?: string;
@@ -195,14 +195,14 @@ export interface BoundSpec {
   integer?: boolean;
 }
 
-/** How a bound renders in chips and inputs: WoW money, a signed percent, or a plain number. */
+/** How a bound renders in chips: WoW money, a percent, or a plain number. */
 export function formatBound(filter: BoundSpec, value: number): string {
   if (filter.type === "money") return formatMoney(value);
   if (filter.type === "pct" || filter.type === "timing") return `${value}%`;
   return String(value);
 }
 
-/** The chip text for an active filter value, e.g. `≥ 5g`, `GREAT BUY, GOOD BUY`, `Active now · ≤ -10%`; null when inactive. */
+/** The chip text for an active filter value, e.g. `≥ 5g 00s`, `GREAT BUY, GOOD BUY`, `Active now · ≤ -10%`; null when inactive. */
 export function describeFilter(filter: ColumnFilter<never>, value: FilterValue | undefined): string | null {
   if (!isActiveValue(value)) return null;
   switch (filter.type) {
@@ -247,8 +247,8 @@ const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/; // what a bound may print as: never `1e-
 const COPPER = /^\d+$/;
 
 /**
- * Parses one typed bound: WoW money for money columns, a plain (optionally integer) number otherwise;
- * decimals round to whole copper / whole numbers. Blank = unbounded; anything unparseable is an error.
+ * Parses one typed bound: WoW money (rounded to whole copper) for money columns, or a plain number otherwise
+ * (integer columns reject decimals). Blank = unbounded; anything unparseable is an error.
  */
 export function parseBoundInput(filter: BoundSpec, text: string): { value: number | null; error: string | null } {
   const raw = text.trim();

@@ -171,7 +171,7 @@ export function demandGate(set: DemandSet): CatalogDemandFilter | null {
   return null;
 }
 
-/** `search` as a demand set: a named gate (`all` is empty), `LOW`, or a comma-joined list; anything else is empty. */
+/** `raw` as a demand set: a named gate (`all` is empty, `HIGH`, `MED+`), a single level, or a comma-joined list (in canonical rank order; unknown tokens ignored). */
 export function parseDemandSet(raw: string | null): DemandSet {
   if (raw === null) return [];
   if (raw === "HIGH" || raw === "LOW") return [raw];
@@ -302,11 +302,10 @@ export const MARKET_COLUMNS: readonly Column<CatalogItem, MarketColumnKey>[] = [
 ];
 
 /**
- * Every column filter the URL and `CatalogQuery.columns` carry. The Item column's text filter is the search
- * box (`query.search`, matched in `filterAndSortCatalog`) and the Demand column's checkboxes are the
- * segmented bar (`query.demand`), so both stay out of `columns`.
+ * Every column filter the URL and `CatalogQuery.columns` carry: every Market filter except the Item text
+ * filter (which shares the search box, `query.search` / `q`) and the Demand checkboxes (which share the
+ * segmented bar, `query.demand` / `demand`).
  */
-/** The column filters mirrored in the URL: every Market filter but Demand (the `demand` param) and the Item search (`q`). */
 export const MARKET_FILTERS: readonly EncodedFilter<CatalogItem>[] = allFilters(MARKET_COLUMNS)
   .filter((filter) => filter.key !== "demand" && filter.key !== "search")
   .filter((filter): filter is EncodedFilter<CatalogItem> => filter.type !== "text");

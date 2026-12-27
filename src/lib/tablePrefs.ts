@@ -136,7 +136,7 @@ export function withWidth(prefs: TablePrefs, key: string, width: number | null, 
   return { ...prefs, widths: { ...prefs.widths, [key]: clampColWidth(width, min) } };
 }
 
-/** True when nothing is customized: no hidden column and no custom width. */
+/** True when anything is customized: at least one hidden column or custom width. */
 export function hasPrefs(prefs: TablePrefs): boolean {
   return prefs.hidden.length > 0 || Object.keys(prefs.widths).length > 0;
 }
