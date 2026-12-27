@@ -10,6 +10,7 @@ import { onRequestGet as adminOps } from "../functions/api/admin/ops";
 import { onRequestGet as candidates } from "../functions/api/admin/alert-candidates";
 import { onRequestGet as config } from "../functions/api/admin/config";
 import { ORIGIN, ctx, signIn, testEnv } from "./ctx";
+import type { CraftsPayload } from "../src/types/ah";
 
 const GZ = new TextEncoder().encode("gzip-bytes").buffer as ArrayBuffer;
 const CONFIG = '{"version":3,"updated_at":1797700000,"enabled":true}';
@@ -141,20 +142,20 @@ test("/api/market/deals is gated exactly like the other market routes, in any le
 
 const CRAFTS = `${ORIGIN}/api/market/crafts`;
 /** A `crafts` payload shaped like the exporter's `build_crafts`: compact arrays, ids only. */
-const CRAFTS_PAYLOAD = {
+const CRAFTS_PAYLOAD: CraftsPayload = {
   schema_version: 1,
   generated_at: "2026-12-19T18:44:55Z",
   latest_snapshot_ts: 1797703374,
   house_id: 111,
   catalog_hash: "f".repeat(64),
-  item_count: 20,
   professions: ["Leatherworking"],
+  categories: ["Armor"],
   specs: ["Elemental Leatherworking"],
-  sources: ["drop"],
+  sources: ["vendor", "drop"],
   mat_sources: ["ah", "vendor", "subcraft"],
-  recipes: [[0, 15060, 1, 275, 300, 325, 350, 56, 0, 0]],
-  reagents: [[0, 0, 8170, 20, 0], [0, 1, 7078, 6, 1], [0, 2, 15407, 4, 2], [0, 3, 14341, 2, 1]],
-  eval: [[0, 1, 2, 129028800, 175000000, 175000000, 8750000, 272800, 36948400, 286, 340, 11, 260, 81, 63, [[0, 200, 0], [1, 2100000, 0], [2, 506200, 2], [3, 5000, 1]]]],
+  vendor_prices: { "14341": 5000 },
+  recipes: [[19067, 15060, 1, 0, 275, 300, 325, 350, 0, 2, 56, [[8170, 20], [7078, 6], [15407, 4], [14341, 2]], -1, 2, 0, 1]],
+  eval: [[19067, 1290288, 1750000, 2728, 369484, 286, 2, 34, 26, 20, 55, 63, [[0, 2, 0], [1, 210000, 0], [2, 5062, 2], [3, 5000, 1]]]],
 };
 const CRAFTS_GZ = await gzipJson(CRAFTS_PAYLOAD);
 

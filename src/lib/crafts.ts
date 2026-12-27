@@ -14,7 +14,6 @@ import { DEMAND_RANK, itemDisplayName } from "./market";
 
 /** The payload's "unknown" marker for every numeric field — never `null`, never a real zero. */
 export const UNKNOWN = -1;
-export const CRAFT_SOURCES = ["vendor", "drop", "quest", "trainer", "favor", "craft", "fish"] as const;
 export const CRAFT_MAT_SOURCES: readonly CraftMatSource[] = ["ah", "vendor", "subcraft"];
 export const CRAFT_MAT_SOURCE_LABEL: Record<CraftMatSource, string> = { ah: "AH", vendor: "Vendor", subcraft: "Self-craft" };
 export const DEMAND_BY_IDX: readonly DemandConfidence[] = ["LOW", "MED", "HIGH"];
@@ -114,7 +113,7 @@ export function buildCraftRows(payload: CraftsPayload, catalog: readonly Catalog
       category: table(payload.categories, catIdx) ?? "",
       itemLevel,
       patternId,
-      sources: (meta.sources ?? []).filter((_, i) => (sourceMask & (1 << i)) !== 0),
+      sources: sourceMask > 0 ? (meta.sources ?? []).filter((_, i) => (sourceMask & (1 << i)) !== 0) : [],
       spec: table(meta.specs, specIdx) ?? "",
       boe: boeRaw === 0 ? 0 : boeRaw === UNKNOWN ? UNKNOWN : 1,
       matCost: ev[1],
@@ -144,11 +143,12 @@ export function grossSale(row: CraftRow): number {
 export function ahCut(row: CraftRow): number {
   return row.salePrice > 0 ? row.salePrice * row.outputQty - grossSale(row) : UNKNOWN;
 }
-export const marginPct = (row: CraftRow): number | null => known(row.marginX10) === null ? null : row.marginX10 / 10;
+export const netProfit = (row: CraftRow): number | null => (row.matCost !== UNKNOWN && row.salePrice > 0 ? row.netProfit : null);
+export const marginPct = (row: CraftRow): number | null => (row.matCost > 0 && row.salePrice > 0 ? row.marginX10 / 10 : null);
 export const soldPerDay = (row: CraftRow): number | null => (row.soldDayX10 === UNKNOWN ? null : row.soldDayX10 / 10);
 export const dosDays = (row: CraftRow): number | null => (row.dosX10 === UNKNOWN ? null : row.dosX10 / 10);
 export const sellHour = (row: CraftRow): number | null => known(row.sellHour);
-export const sellPct = (row: CraftRow): number | null => (row.sellPctX10 === UNKNOWN ? null : row.sellPctX10 / 10);
+export const sellPct = (row: CraftRow): number | null => (row.sellHour !== UNKNOWN && row.sellPctX10 !== UNKNOWN ? row.sellPctX10 / 10 : null);
 export const depthCap = (row: CraftRow): number | null => known(row.depthCap);
 /** A reagent's line cost (`qty × unit`), `UNKNOWN` when the recipe did not price. */
 export const reagentCost = (reagent: CraftReagent): number => (reagent.unitPrice === UNKNOWN ? UNKNOWN : reagent.qty * reagent.unitPrice);
@@ -168,8 +168,8 @@ export function craftItemRole(row: CraftRow, itemId: number): "output" | "reagen
 export function craftsForItem(payload: CraftsPayload, catalog: readonly CatalogItem[], itemId: number): { crafted: CraftRow[]; usedIn: CraftRow[] } {
   const rows = buildCraftRows(payload, catalog).filter((row) => craftItemRole(row, itemId) !== null);
   const byNet = (a: CraftRow, b: CraftRow): number => {
-    const an = known(a.netProfit);
-    const bn = known(b.netProfit);
+    const an = netProfit(a);
+    const bn = netProfit(b);
     if (an === null && bn === null) return 0;
     if (an === null) return 1;
     if (bn === null) return -1;
@@ -294,7 +294,7 @@ export function openCraftsGates(query: CraftsQuery): CraftsQuery {
 const text = <T>(key: string, label: string, value: (row: T) => string | null, placeholder?: string): ColumnFilter<T> => ({ key, label, type: "text", value, placeholder });
 const money = <T>(key: string, label: string, value: (row: T) => number | null): ColumnFilter<T> => ({ key, label, type: "money", value });
 const pct = <T>(key: string, label: string, value: (row: T) => number | null): ColumnFilter<T> => ({ key, label, type: "pct", value });
-const count = <T>(key: string, label: string, value: (row: T) => number | null, integer = false): ColumnFilter<T> => ({ key, label, type: "number", integer, value });
+const count = <T>(key: string, label: string, value: (row: T) => number | null, integer = false, nonNegative = false): ColumnFilter<T> => ({ key, label, type: "number", integer, nonNegative, value });
 const of = <T>(value: (row: T) => number | string | null, desc = false) => ({ value, desc });
 
 /** Filter keys that live on the query itself and have a top-level control; the rest ride `query.columns`. */
@@ -316,7 +316,7 @@ export function craftsColumns(meta: CraftsMeta): readonly Column<CraftRow, Craft
       key: "profession",
       label: "Profession",
       hint: "The crafting profession of the recipe.",
-      sort: of((row) => row.profession),
+      sort: of((row) => row.profession || null),
       filters: [{ key: "profession", label: "Profession", type: "select", options: meta.professions.map((value) => ({ value, label: value })), value: (row) => row.profession || null }],
     },
     {
@@ -324,11 +324,11 @@ export function craftsColumns(meta: CraftsMeta): readonly Column<CraftRow, Craft
       label: "Skill",
       hint: "The required profession skill (orange). The yellow, green and gray bands are in the tooltip and the expanded row.",
       sort: of((row) => known(row.req)),
-      filters: [count("skill", "Skill", (row) => known(row.req), true)],
+      filters: [count("skill", "Skill", (row) => known(row.req), true, true)],
     },
     { key: "mat_cost", label: "Mat Cost", hint: "Total reagent cost — per reagent, the cheapest of the AH going price, a known vendor price (base, no reputation discount), or an in-profession sub-craft.", numeric: true, sort: of((row) => known(row.matCost)), filters: [money("mat_cost", "Mat Cost", (row) => known(row.matCost))] },
     { key: "sale_price", label: "Sale Price", hint: "The conservative sale price: the lower of the going price and the 7-day median, per unit.", numeric: true, sort: of((row) => (row.salePrice > 0 ? row.salePrice : null)), filters: [money("sale_price", "Sale Price", (row) => (row.salePrice > 0 ? row.salePrice : null))] },
-    { key: "net_profit", label: "Net Profit", hint: "Sale price × quantity, net of the 5% AH cut, minus reagent cost and the expected deposit on gear.", numeric: true, sort: of((row) => known(row.netProfit), true), filters: [money("profit", "Net Profit", (row) => known(row.netProfit))] },
+    { key: "net_profit", label: "Net Profit", hint: "Sale price × quantity, net of the 5% AH cut, minus reagent cost and the expected deposit on gear.", numeric: true, sort: of(netProfit, true), filters: [money("profit", "Net Profit", netProfit)] },
     { key: "margin_pct", label: "Margin", hint: "Net profit as a share of the reagent cost.", numeric: true, sort: of(marginPct, true), filters: [pct("margin", "Margin", marginPct)] },
     { key: "demand", label: "Demand", hint: "Confidence in the output's price, from real sales: HIGH, MED, or LOW. The bar above narrows by it.", numeric: true, sort: of((row) => (row.demand ? DEMAND_RANK[row.demand] : null), true) },
     { key: "sold_day", label: "Sold/day", hint: "Sales per day at the low price; — without confident sales.", numeric: true, sort: of(soldPerDay, true), filters: [count("sold", "Sold/day", soldPerDay)] },
@@ -374,23 +374,23 @@ export function craftFilterState(query: CraftsQuery): FilterState {
  * as a radio: the single pick replaces the current one), the rest land in `query.columns`.
  */
 export function setCraftFilter(query: CraftsQuery, key: string, value: FilterValue | undefined): CraftsQuery {
-  const single = (picked: FilterValue | undefined): string | null => (Array.isArray(picked) && picked.length > 0 ? picked[0]! : null);
+  const replace = (current: string | null, picked: FilterValue | undefined): string | null => {
+    const list: readonly string[] = Array.isArray(picked) ? picked : [];
+    return list.find((v) => v !== current) ?? list[0] ?? null;
+  };
+  const wholeSkill = (bound: number | null): number | null => (bound !== null && Number.isSafeInteger(bound) && bound >= 0 ? (bound === 0 ? 0 : bound) : null);
   switch (key) {
     case "search":
       return { ...query, search: typeof value === "string" ? value : "" };
-    case "profession": {
-      const current = query.profession;
-      const picked = Array.isArray(value) ? value : [];
-      const next = picked.includes(current ?? "") ? (picked.find((v) => v !== current) ?? null) : single(picked);
-      return { ...query, profession: next };
-    }
+    case "profession":
+      return { ...query, profession: replace(query.profession, value) };
     case "spec":
-      return { ...query, spec: single(value) };
+      return { ...query, spec: replace(query.spec, value) };
     case "source":
-      return { ...query, source: single(value) };
+      return { ...query, source: replace(query.source, value) };
     case "skill": {
       const bounds = (value ?? { min: null, max: null }) as { min: number | null; max: number | null };
-      return { ...query, skillMin: bounds.min, skillMax: bounds.max };
+      return { ...query, skillMin: wholeSkill(bounds.min), skillMax: wholeSkill(bounds.max) };
     }
     default:
       return { ...query, columns: value === undefined ? withoutFilter(query.columns, key) : { ...query.columns, [key]: value } };
@@ -421,7 +421,8 @@ export function filterCrafts(rows: readonly CraftRow[], query: CraftsQuery, meta
       if (!hasProvenDemand(row)) return false;
       if (query.demand === "high" && row.demand !== "HIGH") return false;
     }
-    if (query.profitableOnly && !(row.netProfit > 0)) return false;
+    const net = netProfit(row);
+    if (query.profitableOnly && (net === null || net <= 0)) return false;
     if (query.item !== null && craftItemRole(row, query.item) === null) return false;
     // A pattern can have several sources; the select engine matches one value, so the pick is applied here.
     if (query.source !== null && !row.sources.includes(query.source)) return false;

@@ -55,17 +55,36 @@ test("a crafted output: the best recipe's profession, skill, specialization, mon
   await ui.unmount();
 });
 
-test("a reagent only: which crafts use it; both roles are said", async () => {
+test("a reagent only: labelled Reagent with Crafting reagent aria-label; both roles keep Craftable", async () => {
   vi.stubGlobal("fetch", marketFetch(() => json(JSON.stringify(PAYLOAD))));
   const water = await renderCallout(7078);
+  expect(water.$('section[aria-label="Crafting reagent"]')).not.toBeNull();
+  expect(water.$('section[aria-label="Craftable"]')).toBeNull();
+  expect(water.$(".mkt-craftable-icon")!.textContent).toBe("Reagent");
   expect(water.$(".mkt-craftable-line")!.textContent).toBe("Reagent in 1 craft: Living Leggings");
   expect(water.$(".mkt-craftable-link")!.getAttribute("href")).toBe("/crafts?item=7078");
   await water.unmount();
 
   const hide = await renderCallout(15407);
+  expect(hide.$('section[aria-label="Craftable"]')).not.toBeNull();
+  expect(hide.$(".mkt-craftable-icon")!.textContent).toBe("Craftable");
   expect(hide.$(".mkt-craftable-line")!.textContent).toContain("Recipe: Leatherworking(skill 250)");
   expect(hide.text()).toContain("Also a reagent in 3 crafts.");
   await hide.unmount();
+});
+
+test("a priced craft losing 1c (-0.1%) still renders its full pricing, margin, demand, and depth", async () => {
+  const lossPayload = {
+    ...PAYLOAD,
+    recipes: [PAYLOAD.recipes[10]],
+    eval: [[19076, 2, 2, 0, -1, -1, 2, 62, 23, 19, 81, 24, [[0, 2, 0]]]],
+  };
+  vi.stubGlobal("fetch", marketFetch(() => json(JSON.stringify(lossPayload))));
+  const ui = await renderCallout(15063);
+  const line = ui.$(".mkt-craftable-line")!.textContent!;
+  for (const part of ["reagents 2c", "2c", "net -1c", "-0.1%", "HIGH demand", "depth cap 24"]) expect(line, part).toContain(part);
+  expect(ui.$(".mkt-craftable-line .mkt-craft-loss")).not.toBeNull();
+  await ui.unmount();
 });
 
 test("an unverified custom output carries its badges; an unknown item or a missing snapshot renders nothing", async () => {

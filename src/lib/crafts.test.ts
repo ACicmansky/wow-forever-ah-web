@@ -19,6 +19,7 @@ import {
   grossSale,
   hasProvenDemand,
   marginPct,
+  netProfit,
   openCraftsGates,
   reagentCost,
   resetCraftsFilters,
@@ -31,6 +32,7 @@ import {
   type CraftRow,
   type CraftsQuery,
 } from "./crafts";
+import { parseBoundInput } from "./columnFilters";
 
 const PAYLOAD = JSON.parse(readFileSync(new URL("../../fixtures/crafts.json", import.meta.url), "utf8")) as CraftsPayload;
 const CATALOG = catalogItems(JSON.parse(readFileSync(new URL("../../fixtures/catalog.json", import.meta.url), "utf8")));
@@ -107,6 +109,14 @@ describe("buildCraftRows: the payload joined with the catalog", () => {
     expect(buildCraftRows({ ...PAYLOAD, mat_sources: undefined as never }, CATALOG)[10]!.reagents[1]!.source).toBe("subcraft"); // the contract's own table stands in
     expect(buildCraftRows({ ...PAYLOAD, mat_sources: ["ah"] as never }, CATALOG)[10]!.reagents[1]!.source).toBeNull(); // an index with no table
     expect(buildCraftRows({ ...PAYLOAD, sources: undefined as never }, CATALOG)[10]!.sources).toEqual([]);
+    const unknownMaskRecipe: CraftsPayload["recipes"][number] = [...PAYLOAD.recipes[10]!];
+    unknownMaskRecipe[13] = UNKNOWN;
+    const zeroMaskRecipe: CraftsPayload["recipes"][number] = [...PAYLOAD.recipes[10]!];
+    zeroMaskRecipe[13] = 0;
+    const maskedRows = buildCraftRows({ ...PAYLOAD, recipes: [unknownMaskRecipe, zeroMaskRecipe], eval: [PAYLOAD.eval[10]!, PAYLOAD.eval[10]!] }, CATALOG);
+    expect(maskedRows[0]!.sources).toEqual([]);
+    expect(maskedRows[1]!.sources).toEqual([]);
+    expect(run({ source: "drop" }, maskedRows)).toEqual([]);
     expect(ROWS.map((r) => r.index)).toEqual(PAYLOAD.recipes.map((_, i) => i));
   });
 
@@ -125,8 +135,18 @@ describe("buildCraftRows: the payload joined with the catalog", () => {
     expect(devilsaur.matCost).toBe(80 + 4 * 5062 + 4 * 32000 + 5000);
     // Unknown values read as null, never as a number.
     const jerky = byOutput(117);
-    expect([marginPct(jerky), soldPerDay(jerky), dosDays(jerky), sellHour(jerky), sellPct(jerky), depthCap(jerky), grossSale(jerky), ahCut(jerky)]).toEqual([null, null, null, null, null, null, UNKNOWN, UNKNOWN]);
+    expect([netProfit(jerky), marginPct(jerky), soldPerDay(jerky), dosDays(jerky), sellHour(jerky), sellPct(jerky), depthCap(jerky), grossSale(jerky), ahCut(jerky)]).toEqual([null, null, null, null, null, null, null, UNKNOWN, UNKNOWN]);
     expect(reagentCost(jerky.reagents[0]!)).toBe(UNKNOWN);
+    // Signed -1 values on a priced recipe are real losses (-1c, -0.1%), not UNKNOWN; zero matCost leaves margin null; sellPct needs both sellHour and sellPctX10.
+    const minusOne: CraftRow = { ...byOutput(8170), matCost: 2, salePrice: 2, netProfit: -1, marginX10: -1 };
+    expect(netProfit(minusOne)).toBe(-1);
+    expect(marginPct(minusOne)).toBe(-0.1);
+    expect(netProfit({ ...minusOne, matCost: 0 })).toBe(-1);
+    expect(marginPct({ ...minusOne, matCost: 0 })).toBeNull();
+    expect(netProfit({ ...minusOne, matCost: UNKNOWN })).toBeNull();
+    expect(netProfit({ ...minusOne, salePrice: UNKNOWN })).toBeNull();
+    expect(sellPct({ ...devilsaur, sellHour: UNKNOWN, sellPctX10: 50 })).toBeNull();
+    expect(sellPct({ ...devilsaur, sellHour: 19, sellPctX10: UNKNOWN })).toBeNull();
     // A quantity above one scales the gross, never the unit sale price.
     const five = { ...byOutput(12361), outputQty: 5 };
     expect(grossSale(five)).toBe(Math.floor(125000 * 0.95) * 5);
@@ -267,21 +287,45 @@ describe("per-column header filters and sort", () => {
     expect(run({ columns: { sell: { activeNow: true, hasTiming: false, min: null, max: null } } }, ROWS, 23)).toEqual([]);
     expect(run({ columns: { sell: { activeNow: false, hasTiming: true, min: null, max: null } } })).toEqual(BEST);
     expect(run({ columns: { sell: { activeNow: false, hasTiming: false, min: null, max: 5 } } })).toEqual([15407]); // premium ≤ +5%: only Cured Rugged Hide (4.2)
-    expect(run({ columns: { profit: { min: 100000, max: null }, profession: "Leatherworking" } })).toEqual([15060, 15063]);
+    expect(run({ profession: "Leatherworking", columns: { profit: { min: 10000, max: null } } })).toEqual([15060, 15063]);
+    // A real -1c / -0.1% loss is priced: it matches ≤ 0 filters and sorts ahead of larger losses and unpriced recipes.
+    const minusOne: CraftRow = { ...byOutput(8170), matCost: 2, salePrice: 2, netProfit: -1, marginX10: -1 };
+    const deeperLoss: CraftRow = { ...byOutput(15472), boe: 1 };
+    const unpriced: CraftRow = byOutput(117);
+    expect(run({ demand: "all", profitableOnly: false, columns: { margin: { min: null, max: 0 } } }, [unpriced, deeperLoss, minusOne])).toEqual([8170, 15472]);
+    expect(run({ demand: "all", profitableOnly: false, columns: { profit: { min: null, max: 0 } } }, [unpriced, deeperLoss, minusOne])).toEqual([8170, 15472]);
+    expect(run({ demand: "all", profitableOnly: false, sortBy: "margin_pct", sortDir: "desc" }, [unpriced, deeperLoss, minusOne])).toEqual([8170, 15472, 117]);
   });
 
   test("the shared header filters edit the query's own controls; the rest land in columns", () => {
     const q = DEFAULT_CRAFTS_QUERY;
     expect(setCraftFilter(q, "search", "devil")).toMatchObject({ search: "devil" });
     expect(setCraftFilter(q, "search", undefined)).toMatchObject({ search: "" });
-    // A select's checkboxes act as a radio: a pick replaces the current one, unchecking it clears.
+    // A select's checkboxes act as a radio: a pick replaces the current one in either option order, [current] is idempotent, unchecking clears.
     expect(setCraftFilter(q, "profession", ["Leatherworking"]).profession).toBe("Leatherworking");
-    expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", ["Leatherworking", "Alchemy"]).profession).toBe("Alchemy");
+    expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", ["Alchemy", "Leatherworking"]).profession).toBe("Alchemy");
+    expect(setCraftFilter({ ...q, profession: "Alchemy" }, "profession", ["Alchemy", "Leatherworking"]).profession).toBe("Leatherworking");
+    expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", ["Leatherworking"]).profession).toBe("Leatherworking");
     expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", []).profession).toBeNull();
     expect(setCraftFilter(q, "spec", ["Elemental Leatherworking"]).spec).toBe("Elemental Leatherworking");
+    expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", ["Elemental Leatherworking", "Tribal Leatherworking"]).spec).toBe("Tribal Leatherworking");
+    expect(setCraftFilter({ ...q, spec: "Tribal Leatherworking" }, "spec", ["Elemental Leatherworking", "Tribal Leatherworking"]).spec).toBe("Elemental Leatherworking");
+    expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", ["Elemental Leatherworking"]).spec).toBe("Elemental Leatherworking");
+    expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", []).spec).toBeNull();
     expect(setCraftFilter(q, "source", ["drop"]).source).toBe("drop");
+    expect(setCraftFilter({ ...q, source: "drop" }, "source", ["drop", "quest"]).source).toBe("quest");
+    expect(setCraftFilter({ ...q, source: "quest" }, "source", ["drop", "quest"]).source).toBe("drop");
+    expect(setCraftFilter({ ...q, source: "drop" }, "source", ["drop"]).source).toBe("drop");
+    expect(setCraftFilter({ ...q, source: "drop" }, "source", []).source).toBeNull();
     expect(setCraftFilter(q, "skill", { min: 250, max: 300 })).toMatchObject({ skillMin: 250, skillMax: 300 });
+    expect(setCraftFilter(q, "skill", { min: 0, max: 300 })).toMatchObject({ skillMin: 0, skillMax: 300 });
+    expect(setCraftFilter(q, "skill", { min: -5, max: 300 })).toMatchObject({ skillMin: null, skillMax: 300 });
     expect(setCraftFilter({ ...q, skillMin: 250, skillMax: 300 }, "skill", { min: null, max: null })).toMatchObject({ skillMin: null, skillMax: null });
+    const skillFilter = craftsColumns(META).find((c) => c.key === "skill")!.filters![0]!;
+    if (skillFilter.type !== "number") throw new Error("expected number filter");
+    expect(parseBoundInput(skillFilter, "-5").error).toBe("Enter 0 or above.");
+    expect(parseBoundInput(skillFilter, "-0").error).toBe("Enter 0 or above.");
+    expect(parseBoundInput(skillFilter, "0")).toEqual({ value: 0, error: null });
     expect(setCraftFilter(q, "profit", { min: 5, max: null }).columns).toEqual({ profit: { min: 5, max: null } });
     expect(setCraftFilter({ ...q, columns: { profit: { min: 5, max: null }, sold: { min: 1, max: null } } }, "profit", undefined).columns).toEqual({ sold: { min: 1, max: null } });
     // The skill funnel and the skill inputs are one filter.
@@ -342,6 +386,9 @@ describe("per-column header filters and sort", () => {
     expect(sorted("skill", "desc", [noSkill, byOutput(15407)])).toEqual([15407, 15063]);
     const noSpec = byOutput(15063);
     expect(sorted("spec", "asc", [byOutput(15060), noSpec])).toEqual([15060, 15063]);
+    const noProf = { ...byOutput(15063), profession: "" };
+    expect(sorted("profession", "asc", [noProf, byOutput(12361)])).toEqual([12361, 15063]);
+    expect(sorted("profession", "desc", [noProf, byOutput(12361)])).toEqual([12361, 15063]);
   });
 });
 
@@ -359,8 +406,15 @@ describe("craftsForItem, reset, and the gates opener", () => {
     twin[1] = 15060;
     const payload: CraftsPayload = { ...PAYLOAD, recipes: [PAYLOAD.recipes[9]!, PAYLOAD.recipes[10]!, twin], eval: [PAYLOAD.eval[10]!, PAYLOAD.eval[9]!, PAYLOAD.eval[7]!] };
     expect(craftsForItem(payload, CATALOG, 15060).crafted.map((r) => [r.spellId, r.netProfit])).toEqual([[19067, 248082], [19053, 875]]);
-    const unknownNet: CraftsPayload = { ...payload, eval: [{ ...PAYLOAD.eval[10]!, 4: UNKNOWN } as CraftsPayload["eval"][number], PAYLOAD.eval[9]!, PAYLOAD.eval[7]!] };
+    const unpricedEval: CraftsPayload["eval"][number] = [...PAYLOAD.eval[10]!];
+    unpricedEval[1] = UNKNOWN;
+    unpricedEval[4] = UNKNOWN;
+    const unknownNet: CraftsPayload = { ...payload, eval: [unpricedEval, PAYLOAD.eval[9]!, PAYLOAD.eval[7]!] };
     expect(craftsForItem(unknownNet, CATALOG, 15060).crafted.map((r) => [r.spellId, r.netProfit])).toEqual([[19053, 875], [19067, UNKNOWN]]);
+    const minusOneEval: CraftsPayload["eval"][number] = [19067, 2, 2, 0, -1, -1, 2, 10, 10, 18, 50, 10, []];
+    const deeperLossEval: CraftsPayload["eval"][number] = [19053, 5004, 151, 6, -4867, -973, 0, 10, 10, 18, 50, 10, []];
+    const lossPayload: CraftsPayload = { ...payload, eval: [minusOneEval, PAYLOAD.eval[9]!, deeperLossEval] };
+    expect(craftsForItem(lossPayload, CATALOG, 15060).crafted.map((r) => [r.spellId, r.netProfit])).toEqual([[19067, -1], [19053, -4867]]);
   });
 
   test("reset keeps the sort; openCraftsGates opens everything", () => {

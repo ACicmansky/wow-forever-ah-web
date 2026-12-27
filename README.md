@@ -206,7 +206,7 @@ Until the first export writes the `crafts` key the page shows a notice ("Crafts 
 refreshes on the next hourly collector run") with a **Retry**; any other failure is an alert with the API status.
 
 **Item Detail: Craftable.** Under the header of any item that a tracked recipe crafts (or uses as a reagent), a
-lazy, non-blocking **Craftable** callout shows the best recipe's profession, skill, specialization, reagents → sale →
+lazy, non-blocking **Craftable** callout (labelled **Reagent** when no recipe crafts it) shows the best recipe's profession, skill, specialization, reagents → sale →
 net, margin, demand and depth cap, and links to `/crafts?item=<id>`. It never waits on the page and is silent when
 there is no snapshot yet (404) or nothing matches.
 

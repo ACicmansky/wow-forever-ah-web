@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import type { BuyResellDeal, CatalogItem, CraftDeal, DisenchantDeal } from "../../types/ah";
 import { formatDealPct } from "../../lib/deals";
 import {
+  CRAFT_MAT_SOURCE_LABEL,
   UNKNOWN,
   ahCut,
   craftName,
@@ -14,6 +15,9 @@ import {
   depthCap,
   dosDays,
   marginPct,
+  netProfit,
+  reagentCost,
+  sellHour,
   sellPct,
   skillBand,
   soldPerDay,
@@ -274,10 +278,10 @@ export function CraftTooltipCard({ deal, windowLabels, iconBaseUrl }: { deal: Cr
 
 /** `Req 250 · Yellow 275 · Green 300 · Gray 325` in the difficulty colours, and the band at the crafter's own skill. */
 export function SkillBands({ req, yellow, green, gray, skill }: { req: number; yellow: number; green: number; gray: number; skill?: number | null }) {
-  if (req === UNKNOWN) return <>—</>;
+  if (req < 0) return <>—</>;
   const band = skill !== null && skill !== undefined ? skillBand(req, yellow, green, gray, skill) : null;
   const at = (value: number, color: "orange" | "yellow" | "green" | "gray", label: string) =>
-    value > 0 ? (
+    value >= 0 ? (
       <span className={`mkt-skill-${color}${band === color ? " mkt-skill-at" : ""}`}>
         {label} {value}
       </span>
@@ -285,17 +289,17 @@ export function SkillBands({ req, yellow, green, gray, skill }: { req: number; y
   return (
     <span className="mkt-skill-bands">
       {at(req, "orange", "Req")}
-      {yellow > 0 && (
+      {yellow >= 0 && (
         <>
           {" "}· {at(yellow, "yellow", "Yellow")}
         </>
       )}
-      {green > 0 && (
+      {green >= 0 && (
         <>
           {" "}· {at(green, "green", "Green")}
         </>
       )}
-      {gray > 0 && (
+      {gray >= 0 && (
         <>
           {" "}· {at(gray, "gray", "Gray")}
         </>
@@ -324,7 +328,7 @@ function Deposit({ deposit }: { deposit: number }) {
 /** The full reagent cost breakdown of a `/crafts` row: recipe facts, the money line by line, every reagent with its source, liquidity. */
 export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; windowLabels: readonly string[]; skill?: number | null }) {
   const cut = ahCut(row);
-  const net = row.netProfit === UNKNOWN ? null : row.netProfit;
+  const net = netProfit(row);
   const margin = marginPct(row);
   const cap = depthCap(row);
   const sold = soldPerDay(row);
@@ -383,7 +387,7 @@ export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; wi
         <TipRow label="Deposit">
           <Deposit deposit={row.deposit} />
         </TipRow>
-        <TipRow label="Net Profit" tone={net !== null && net > 0 ? "mkt-deals-profit" : undefined}>
+        <TipRow label="Net Profit" tone={net !== null && net > 0 ? "mkt-deals-profit" : net !== null && net < 0 ? "mkt-craft-loss" : undefined}>
           {net === null ? "—" : <Money copper={net} />}
         </TipRow>
         <TipRow label="Margin">{margin === null ? "—" : formatDealPct(margin)}</TipRow>
@@ -393,29 +397,32 @@ export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; wi
       </TipSection>
       <TipSection title="Reagents">
         {row.reagents.length === 0 && <span className="muted">No reagents listed.</span>}
-        {row.reagents.map((reagent, i) => (
-          <div key={`${reagent.itemId}:${i}`} className="mkt-tip-reagent">
-            <span className="mkt-tip-reagent-name">{reagentName(reagent)}</span>
-            {reagent.source ? (
-              <span className={`mkt-badge ${reagent.source === "vendor" ? "mkt-deals-vendor" : reagent.source === "subcraft" ? "mkt-deals-subcraft" : "mkt-deals-med"}`}>
-                {reagent.source === "ah" ? "AH" : reagent.source === "vendor" ? "Vendor" : "Self-craft"}
-              </span>
-            ) : (
-              <span />
-            )}
-            <span className="mkt-tip-reagent-math num">
-              <span className="muted">#{reagent.itemId} · </span>
-              {reagent.unitPrice === UNKNOWN ? (
-                <span title="This reagent has no AH, vendor, or sub-craft price, so the recipe does not price">— unpriced</span>
+        {row.reagents.map((reagent, i) => {
+          const lineCost = reagentCost(reagent);
+          return (
+            <div key={`${reagent.itemId}:${i}`} className="mkt-tip-reagent">
+              <span className="mkt-tip-reagent-name">{reagentName(reagent)}</span>
+              {reagent.source ? (
+                <span className={`mkt-badge ${reagent.source === "vendor" ? "mkt-deals-vendor" : reagent.source === "subcraft" ? "mkt-deals-subcraft" : "mkt-deals-med"}`}>
+                  {CRAFT_MAT_SOURCE_LABEL[reagent.source]}
+                </span>
               ) : (
-                <>
-                  <span className="muted">{reagent.qty} ×</span> <Money copper={reagent.unitPrice} /> <span className="muted">=</span>{" "}
-                  <Money copper={reagent.qty * reagent.unitPrice} />
-                </>
+                <span />
               )}
-            </span>
-          </div>
-        ))}
+              <span className="mkt-tip-reagent-math num">
+                <span className="muted">#{reagent.itemId} · </span>
+                {lineCost === UNKNOWN ? (
+                  <span title="This reagent has no AH, vendor, or sub-craft price, so the recipe does not price">— unpriced</span>
+                ) : (
+                  <>
+                    <span className="muted">{reagent.qty} ×</span> <Money copper={reagent.unitPrice} /> <span className="muted">=</span>{" "}
+                    <Money copper={lineCost} />
+                  </>
+                )}
+              </span>
+            </div>
+          );
+        })}
       </TipSection>
       <TipSection title="Liquidity">
         <TipRow label="Demand">
@@ -424,7 +431,7 @@ export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; wi
         <TipRow label="Sold/day">{sold !== null ? formatRate(sold) : "—"}</TipRow>
         <TipRow label="DoS">{dos !== null ? `${dos.toFixed(1)}d` : "—"}</TipRow>
         <TipRow label="Best Sell">
-          <SellWindow hour={row.sellHour === UNKNOWN ? null : row.sellHour} windowLabels={windowLabels}>
+          <SellWindow hour={sellHour(row)} windowLabels={windowLabels}>
             {pct !== null ? formatCompactDeltaPct(pct) : ""}
           </SellWindow>
         </TipRow>

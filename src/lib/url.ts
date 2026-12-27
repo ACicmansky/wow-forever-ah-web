@@ -23,8 +23,8 @@ import {
   type SortDir,
 } from "./market";
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
-import { CRAFTS_FILTERS, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
-import type { CraftDemandGate, CraftsMeta, CraftsQuery } from "./crafts";
+import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
+import type { CraftsMeta, CraftsQuery } from "./crafts";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -128,7 +128,6 @@ export function parseDealsTab(search: string): DealsTab {
   return one(new URLSearchParams(search), "tab", DEALS_TABS, DEFAULT_DEALS_TAB);
 }
 
-const CRAFT_GATES: readonly CraftDemandGate[] = ["high", "med+", "all"];
 const CRAFTS_KEYS = new Set(["q", "prof", "skill_min", "skill_max", "demand", "profit", "bop", "spec", "src", "item", "sort", "dir", ...CRAFTS_FILTERS.flatMap(filterParamKeys)]);
 
 const wholeNumber = (raw: string | null): number | null => (raw !== null && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null);
@@ -152,7 +151,7 @@ export function parseCraftsQuery(search: string, meta: CraftsMeta): CraftsQuery 
     profession: picked(params.get("prof"), meta.professions),
     skillMin: wholeNumber(params.get("skill_min")),
     skillMax: wholeNumber(params.get("skill_max")),
-    demand: one(params, "demand", CRAFT_GATES, DEFAULT_CRAFTS_QUERY.demand),
+    demand: one(params, "demand", CRAFT_DEMAND_GATES, DEFAULT_CRAFTS_QUERY.demand),
     profitableOnly: params.get("profit") !== "0", // only switching it off is written
     showBop: params.get("bop") === "1",
     spec: picked(params.get("spec"), meta.specs),

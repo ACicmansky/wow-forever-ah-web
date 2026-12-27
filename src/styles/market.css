@@ -797,7 +797,7 @@ td.mkt-col-resized .mkt-item-link {
   overflow-wrap: anywhere;
 }
 
-.mkt-item-link:hover {
+a.mkt-item-link:hover {
   text-decoration: underline;
 }
 
@@ -1971,6 +1971,7 @@ td.mkt-col-resized .mkt-item-link {
   font-weight: 600;
 }
 
+.mkt-skill-unlearned,
 .mkt-skill.mkt-skill-unlearned {
   color: #ff8585;
   opacity: 0.7;

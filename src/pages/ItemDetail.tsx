@@ -16,7 +16,7 @@ import {
   vendorAhFloor,
 } from "../lib/market";
 import type { ChartRange } from "../lib/market";
-import { UNKNOWN, craftsForItem, craftName, depthCap, marginPct } from "../lib/crafts";
+import { UNKNOWN, craftsForItem, craftName, depthCap, marginPct, netProfit } from "../lib/crafts";
 import type { CraftRow } from "../lib/crafts";
 import { formatDealPct } from "../lib/deals";
 import { Link, useRouter } from "../lib/router";
@@ -380,19 +380,19 @@ export function CraftableCallout({ itemId }: { itemId: number }) {
 
   if (!facts || (facts.crafted.length === 0 && facts.usedIn.length === 0)) return null;
   const best = facts.crafted[0];
-  const priced = best !== undefined && best.netProfit !== UNKNOWN;
-  const margin = priced ? marginPct(best) : null;
-  const cap = priced ? depthCap(best) : null;
+  const bestNet = best ? netProfit(best) : null;
+  const margin = best && bestNet !== null ? marginPct(best) : null;
+  const cap = best && bestNet !== null ? depthCap(best) : null;
   return (
-    <section className="mkt-craftable" aria-label="Craftable">
-      <span className="mkt-craftable-icon">Craftable</span>
+    <section className="mkt-craftable" aria-label={best ? "Craftable" : "Crafting reagent"}>
+      <span className="mkt-craftable-icon">{best ? "Craftable" : "Reagent"}</span>
       {best ? (
         <>
           <span className="mkt-craftable-line num">
             {facts.crafted.length === 1 ? "Recipe" : `Best of ${facts.crafted.length} recipes`}: <strong>{best.profession}</strong>
             {best.req !== UNKNOWN && <span className="muted">(skill {best.req})</span>}
             {best.spec && <span className="muted">· {best.spec}</span>}
-            {priced && (
+            {bestNet !== null && (
               <>
                 <span className="muted">·</span>
                 <span>
@@ -404,8 +404,8 @@ export function CraftableCallout({ itemId }: { itemId: number }) {
                   {best.outputQty > 1 && ` × ${best.outputQty}`}
                 </span>
                 <span className="muted">·</span>
-                <strong className={best.netProfit > 0 ? "mkt-deals-profit" : best.netProfit < 0 ? "mkt-craft-loss" : undefined}>
-                  net <Money copper={best.netProfit} />
+                <strong className={bestNet > 0 ? "mkt-deals-profit" : bestNet < 0 ? "mkt-craft-loss" : undefined}>
+                  net <Money copper={bestNet} />
                 </strong>
                 {margin !== null && <span className="muted">{formatDealPct(margin)}</span>}
                 <span className="muted">· {best.demand ?? "—"} demand</span>
@@ -414,7 +414,7 @@ export function CraftableCallout({ itemId }: { itemId: number }) {
             )}
             {best.boe === -1 && <span className="mkt-badge mkt-craft-unverified" title="Custom Forever item: Blizzard's data cannot verify that it binds when equipped">Unverified</span>}
             {best.boe === 0 && <span className="mkt-badge mkt-craft-bop" title="Binds when picked up — never sold on the AH">BoP</span>}
-            {priced && best.deposit === UNKNOWN && <span className="mkt-badge mkt-craft-deposit-unknown" title="Deposit unknown: not deducted">Deposit ?</span>}
+            {bestNet !== null && best.deposit === UNKNOWN && <span className="mkt-badge mkt-craft-deposit-unknown" title="Deposit unknown: not deducted">Deposit ?</span>}
           </span>
           {facts.usedIn.length > 0 && (
             <span className="muted">

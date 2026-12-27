@@ -68,9 +68,9 @@ async function mount(node: ReactNode) {
 }
 
 /** The board at a `/crafts` URL: the URL wins on mount, and every edit is written straight back. */
-async function renderBoard(search = "") {
+async function renderBoard(search = "", payload: CraftsPayload = PAYLOAD) {
   window.history.replaceState(null, "", `/crafts${search}`);
-  const ui = await mount(h(Router, null, h(CraftsBoard, { payload: PAYLOAD, catalog: CATALOG, iconBaseUrl: BASE, now: NOW })));
+  const ui = await mount(h(Router, null, h(CraftsBoard, { payload, catalog: CATALOG, iconBaseUrl: BASE, now: NOW })));
   const rowEls = () => ui.$$("tbody tr:not(.mkt-craft-detail)");
   const nameOf = (row: Element) => row.querySelector("td .mkt-item-link")!.textContent!;
   return {
@@ -243,6 +243,9 @@ test("a break-even, an unverified custom item with an unknown deposit, and a BoP
   expect(jerky.querySelector(".mkt-craft-reagents")!.textContent).toContain("Item #4316"); // a reagent the catalog does not carry
   expect(ui.row("Rugged Leather").querySelectorAll("td")[5]!.textContent).toBe("0c"); // break-even, no loss colour
   expect(ui.row("Rugged Leather").querySelectorAll("td")[5]!.querySelector(".mkt-craft-loss")).toBeNull();
+  const enchant = ui.row("Item #0");
+  expect(enchant.querySelector('a[href="/item/0"]')).toBeNull();
+  expect(enchant.querySelector("span.mkt-item-link")!.textContent).toBe("Item #0");
   expect(ui.container.textContent).toContain("Showing 13 of 13 crafts");
   expect(ui.container.textContent).not.toContain("hidden by the demand");
   await ui.unmount();
@@ -303,17 +306,72 @@ test("Min profit is WoW money: `20g` narrows to the big crafts, reopens as `20g 
   expect(ui.$(".mkt-pop-error")!.textContent).toContain("Enter WoW money");
   expect(input.getAttribute("aria-invalid")).toBe("true");
   expect(ui.url()).toBe("/crafts?profit_min=200000"); // unchanged
-  // Clearing the box (or the chip) lifts the bound.
-  await ui.type(input, "");
-  await ui.key(input, "Enter");
+  // Removing the chip externally resets both the input text and the stale validation error.
+  await ui.click(ui.$(".mkt-chip-x")!);
   expect(ui.url()).toBe("/crafts");
+  expect(input.value).toBe("");
+  expect(ui.$(".mkt-pop-error")).toBeNull();
+  expect(input.getAttribute("aria-invalid")).toBeNull();
   expect(ui.names()).toHaveLength(5);
   await ui.type(input, "1g");
   await ui.key(input, "Enter");
   expect(ui.names()).toEqual(["Living Leggings", "Devilsaur Gauntlets", "Arcanite Skeleton Key"]);
-  await ui.click(ui.$(".mkt-chip-x")!);
+  await ui.type(input, "");
+  await ui.key(input, "Enter");
   expect(ui.url()).toBe("/crafts");
   expect(input.value).toBe("");
+  await ui.unmount();
+});
+
+test("Clear all clears the active search chip alongside column chips; rapid search edits do not revert", async () => {
+  const ui = await renderBoard("?prof=Leatherworking");
+  const search = ui.$<HTMLInputElement>('input[name="q"]')!;
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(search, "d");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    setValue.call(search, "de");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  expect(search.value).toBe("de");
+  expect(ui.url()).toBe("/crafts?q=de&prof=Leatherworking");
+  expect(ui.chips()).toEqual(["Craft:de×", "Profession:Leatherworking×"]);
+  await ui.click(ui.$(".mkt-chip-clear")!);
+  expect(search.value).toBe("");
+  expect(ui.chips()).toEqual([]);
+  expect(ui.url()).toBe("/crafts");
+  await ui.unmount();
+});
+
+test("skill popover rejects negative bounds; unknown bands on a learnable skill-0 recipe, non-item reagents, and real -1c / -0.1% losses render honestly", async () => {
+  const recipe: CraftsPayload["recipes"][number] = [99999, 15063, 1, 6, 0, -1, -1, -1, 0, 3, 58, [[0, 1]], -1, -1, -1, 1];
+  const ev: CraftsPayload["eval"][number] = [99999, 2, 2, 0, -1, -1, 2, 10, 10, 19, 50, 10, [[0, 2, 0]]];
+  const bandedZero: CraftsPayload["recipes"][number] = [99998, 15060, 1, 6, 0, 25, 50, 75, 0, 2, 56, [[8170, 1]], -1, 2, -1, 1];
+  const customPayload: CraftsPayload = { ...PAYLOAD, recipes: [recipe, bandedZero], eval: [ev, PAYLOAD.eval[9]!] };
+  const ui = await renderBoard("?demand=all&profit=0&skill_max=300", customPayload);
+  const row = ui.row("Devilsaur Gauntlets");
+  const cells = [...row.querySelectorAll("td")];
+  expect(cells[2]!.textContent).toBe("0");
+  expect(cells[2]!.querySelector(".mkt-skill-unlearned")).toBeNull();
+  expect(cells[5]!.textContent).toBe("-1c");
+  expect(cells[5]!.querySelector(".mkt-craft-loss")).not.toBeNull();
+  expect(cells[6]!.textContent).toBe("-0.1%");
+  expect(cells[13]!.textContent).toBe("—");
+  expect(row.querySelector(".mkt-craft-reagents a")).toBeNull();
+  expect(row.querySelector(".mkt-craft-reagents")!.textContent).toContain("Item #0");
+  await ui.click(row.querySelector(".mkt-craft-expand")!);
+  const detail = ui.$("#craft-detail-0")!;
+  expect(detail.querySelector(".mkt-skill-bands")!.textContent).toBe("Req 0");
+  expect(detail.textContent).toContain("-1c");
+  expect(detail.textContent).toContain("-0.1%");
+  await ui.click(ui.row("Living Leggings").querySelector(".mkt-craft-expand")!);
+  expect(ui.$("#craft-detail-1")!.querySelector(".mkt-skill-bands")!.textContent).toBe("Req 0 · Yellow 25 · Green 50 · Gray 75 · gray at 300");
+  await ui.click(ui.$('button[aria-label="Filter Skill"]')!);
+  const [minSkill] = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")];
+  await ui.type(minSkill!, "-5");
+  expect(document.querySelector("[role=dialog]")!.textContent).toContain("Enter 0 or above.");
+  expect(document.querySelector<HTMLButtonElement>(".mkt-popover-apply")!.disabled).toBe(true);
   await ui.unmount();
 });
 

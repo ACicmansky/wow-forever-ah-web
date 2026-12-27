@@ -47,6 +47,7 @@ export interface RangeFilterSpec<T> extends FilterBase {
   type: "money" | "number" | "pct";
   value: (row: T) => number | null;
   integer?: boolean;
+  nonNegative?: boolean;
 }
 
 export interface TextFilterSpec<T> extends FilterBase {
@@ -193,6 +194,7 @@ function rangeText(bounds: RangeFilter, format: (n: number) => string): string |
 export interface BoundSpec {
   type: "money" | "number" | "pct" | "timing";
   integer?: boolean;
+  nonNegative?: boolean;
 }
 
 /** How a bound renders in chips: WoW money, a percent, or a plain number. */
@@ -260,6 +262,7 @@ export function parseBoundInput(filter: BoundSpec, text: string): { value: numbe
   if (!PLAIN_NUMBER.test(raw) || !Number.isFinite(Number(raw))) return { value: null, error: "Enter a number." };
   const value = Number(raw);
   if (filter.integer && !Number.isInteger(value)) return { value: null, error: "Enter a whole number." };
+  if (filter.nonNegative && (value < 0 || raw.startsWith("-"))) return { value: null, error: "Enter 0 or above." };
   if (filter.integer && !Number.isSafeInteger(value)) return { value: null, error: "That number is too large." }; // past 2^53 it would silently round
   // A value that only prints as `1e-7` could never be read back from the URL or reopen in the input.
   if (!PLAIN_NUMBER.test(String(value))) return { value: null, error: Math.abs(value) >= 1 ? "That number is too large." : "That number is too small." };
@@ -291,6 +294,7 @@ function readBound(params: URLSearchParams, key: string, filter: ColumnFilter<ne
   if (!PLAIN_NUMBER.test(raw)) return null;
   const value = Number(raw);
   if (!Number.isFinite(value) || !PLAIN_NUMBER.test(String(value))) return null; // `1e-7` in the URL is junk
+  if (filter.type === "number" && filter.nonNegative && (value < 0 || raw.startsWith("-"))) return null;
   return filter.type !== "number" || !filter.integer || Number.isSafeInteger(value) ? value : null; // an integer past 2^53 would silently round
 }
 

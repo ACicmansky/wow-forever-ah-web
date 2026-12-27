@@ -12,6 +12,7 @@ import { boundInputText, parseBoundInput } from "../lib/columnFilters";
 import type { ActiveChip, BoundSpec, ColumnFilter, FilterValue, RangeFilter } from "../lib/columnFilters";
 import { formatDealPct } from "../lib/deals";
 import {
+  CRAFT_MAT_SOURCE_LABEL,
   DEFAULT_CRAFTS_QUERY,
   DEFAULT_CRAFT_SORT_DIR,
   UNKNOWN,
@@ -26,8 +27,10 @@ import {
   dosDays,
   filterCrafts,
   marginPct,
+  netProfit,
   openCraftsGates,
   resetCraftsFilters,
+  sellHour,
   sellPct,
   setCraftFilter,
   skillBand,
@@ -169,7 +172,10 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
     // State in sync with the URL's meaning: rewrite it to the canonical form whenever the raw query differs
     // (a bare `/crafts` after returning from an item, or a hand-edited URL with stray or unknown parameters).
     const canonical = craftsSearch(query);
-    if (canonical !== search) navigate(canonical || "/crafts", { replace: true });
+    if (canonical !== search) {
+      lastSearch.current = canonical;
+      navigate(canonical || "/crafts", { replace: true });
+    }
   }, [search, query, navigate, meta]);
 
   const nowUtcHour = new Date().getUTCHours();
@@ -202,7 +208,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
   );
   const chips: ActiveChip[] = [...craftChips(query, meta), ...(itemLabel ? [{ filter: ITEM_CHIP, text: itemLabel }] : [])];
   const removeChip = (key: string) => (key === "item" ? update({ item: null }) : setColumnFilter(key, undefined));
-  const clearColumnFilters = () => update({ columns: {}, profession: null, skillMin: null, skillMax: null, spec: null, source: null, item: null });
+  const clearColumnFilters = () => update({ search: "", columns: {}, profession: null, skillMin: null, skillMax: null, spec: null, source: null, item: null });
 
   const profitBounds: RangeFilter = (query.columns.profit as RangeFilter | undefined) ?? { min: null, max: null };
   const hasFilters = craftsSearch(resetCraftsFilters(query)) !== craftsSearch(query);
@@ -222,11 +228,12 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
   const skill = query.skillMax;
   const skillClass = (row: CraftRow): string => {
     if (skill === null || row.req === UNKNOWN) return "";
+    if (skill < row.req) return "mkt-skill-unlearned";
     const band = skillBand(row.req, row.yellow, row.green, row.gray, skill);
-    return band ? `mkt-skill-${band}` : "mkt-skill-unlearned";
+    return band ? `mkt-skill-${band}` : "";
   };
   const skillTitle = (row: CraftRow): string | undefined =>
-    row.req === UNKNOWN ? undefined : `Required skill ${row.req} · Yellow ${row.yellow > 0 ? row.yellow : "—"} · Green ${row.green > 0 ? row.green : "—"} · Gray ${row.gray > 0 ? row.gray : "—"}`;
+    row.req === UNKNOWN ? undefined : `Required skill ${row.req} · Yellow ${row.yellow >= 0 ? row.yellow : "—"} · Green ${row.green >= 0 ? row.green : "—"} · Gray ${row.gray >= 0 ? row.gray : "—"}`;
 
   return (
     <>
@@ -423,6 +430,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
               {shown.map((row) => {
                 const name = craftName(row);
                 const isExpanded = expanded.has(row.index);
+                const net = netProfit(row);
                 const margin = marginPct(row);
                 const sold = soldPerDay(row);
                 const dos = dosDays(row);
@@ -451,9 +459,13 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                         {isExpanded ? "▾" : "▸"}
                       </button>
                       <ItemIcon icon={row.icon} quality={row.quality} iconBaseUrl={iconBaseUrl} />
-                      <Link to={`/item/${row.outputItemId}`} className={`mkt-item-link ${qualityClass(row.quality)}`}>
-                        {name}
-                      </Link>
+                      {row.outputItemId > 0 ? (
+                        <Link to={`/item/${row.outputItemId}`} className={`mkt-item-link ${qualityClass(row.quality)}`}>
+                          {name}
+                        </Link>
+                      ) : (
+                        <span className={`mkt-item-link ${qualityClass(row.quality)}`}>{name}</span>
+                      )}
                       {row.boe === -1 && (
                         <span className="mkt-badge mkt-craft-unverified" title="Custom Forever item: Blizzard's data cannot verify that it binds when equipped">
                           Unverified
@@ -464,7 +476,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                           BoP
                         </span>
                       )}
-                      {priced && row.deposit === UNKNOWN && (
+                      {net !== null && row.deposit === UNKNOWN && (
                         <span
                           className="mkt-badge mkt-craft-deposit-unknown"
                           title="Deposit unknown: a custom item Blizzard's static API does not know has no vendor sell price, so the expected deposit is not deducted"
@@ -476,7 +488,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                   ),
                   profession: row.profession ? <span className="mkt-badge mkt-kind-ITM">{row.profession}</span> : <span className="muted">—</span>,
                   skill: (
-                    <span className={`num ${skillClass(row)}`} title={skillTitle(row)}>
+                    <span className={["num", skillClass(row)].filter(Boolean).join(" ")} title={skillTitle(row)}>
                       {row.req === UNKNOWN ? "—" : row.req}
                     </span>
                   ),
@@ -490,11 +502,11 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                     <span className="muted">—</span>
                   ),
                   net_profit:
-                    row.netProfit === UNKNOWN ? (
+                    net === null ? (
                       <span className="muted">—</span>
                     ) : (
-                      <span className={row.netProfit > 0 ? "mkt-deals-profit" : row.netProfit < 0 ? "mkt-craft-loss" : undefined}>
-                        <Money copper={row.netProfit} />
+                      <span className={net > 0 ? "mkt-deals-profit" : net < 0 ? "mkt-craft-loss" : undefined}>
+                        <Money copper={net} />
                       </span>
                     ),
                   margin_pct: margin === null ? <span className="muted">—</span> : formatDealPct(margin),
@@ -503,7 +515,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                   dos: dos === null ? <span className="muted">—</span> : `${dos.toFixed(1)}d`,
                   depth: cap === null ? <span className="muted">—</span> : cap.toLocaleString(),
                   sell_hour: (
-                    <SellWindow hour={row.sellHour === UNKNOWN ? null : row.sellHour} windowLabels={windowLabels}>
+                    <SellWindow hour={sellHour(row)} windowLabels={windowLabels}>
                       {pct !== null ? formatCompactDeltaPct(pct) : ""}
                     </SellWindow>
                   ),
@@ -524,16 +536,20 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                     <ul className="mkt-craft-reagents">
                       {row.reagents.slice(0, REAGENTS_SHOWN).map((reagent, i) => (
                         <li key={`${reagent.itemId}:${i}`}>
-                          <Link to={`/item/${reagent.itemId}`}>{reagent.name ?? `Item #${reagent.itemId}`}</Link>
+                          {reagent.itemId > 0 ? (
+                            <Link to={`/item/${reagent.itemId}`}>{reagent.name ?? `Item #${reagent.itemId}`}</Link>
+                          ) : (
+                            <span>{reagent.name ?? `Item #${reagent.itemId}`}</span>
+                          )}
                           <span className="muted">× {reagent.qty}</span>
                           {reagent.source === "vendor" && (
                             <span className="mkt-badge mkt-deals-vendor" title="Bought from a vendor: base price, no reputation discount">
-                              Vendor
+                              {CRAFT_MAT_SOURCE_LABEL.vendor}
                             </span>
                           )}
                           {reagent.source === "subcraft" && (
                             <span className="mkt-badge mkt-deals-subcraft" title="Cheaper to craft from this profession's own recipes than to buy">
-                              Self-craft
+                              {CRAFT_MAT_SOURCE_LABEL.subcraft}
                             </span>
                           )}
                         </li>
@@ -588,6 +604,7 @@ function MoneyInput({ id, label, value, onCommit }: { id: string; label: string;
   // A change from outside (the chip removed, the column popover edited) reopens the input in its canonical form.
   useEffect(() => {
     setText(boundInputText(MONEY, value));
+    setError(null);
   }, [value]);
   const commit = () => {
     const parsed = parseBoundInput(MONEY, text);
