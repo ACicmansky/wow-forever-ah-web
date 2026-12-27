@@ -4,17 +4,20 @@
  */
 import { request } from "./api";
 import { catalogItems } from "../types/ah";
-import type { Bar, CatalogItem, CatalogPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
+import type { Bar, CatalogItem, CatalogPayload, DealsPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
+import { exactMedian, inUtcWindow } from "./timing";
+import { VERDICT_ORDER, effectivePrice, verdictForItem } from "./verdict";
 
 export type CatalogKindFilter = "all" | "commodities" | "equipment" | "other";
 export type CatalogDemandFilter = "all" | "HIGH" | "MED+";
+export const CATALOG_QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"] as const;
 export type ItemKind = "COM" | "EQP" | "ITM";
 export type ChartRange = "24h" | "3d" | "7d";
 
 export type CatalogSortKey =
   | "name"
-  | "min_price"
   | "low30"
+  | "min_price"
   | "median_7d"
   | "delta_pct"
   | "supply"
@@ -23,9 +26,129 @@ export type CatalogSortKey =
   | "relist_noise"
   | "demand_conf"
   | "best_buy_pct"
-  | "best_sell_pct";
+  | "best_sell_pct"
+  | "vendor_profit" // sell_price − going price: the Instant Buys ranking, summary-only (no table column)
+  | "abs_delta_pct" // |% vs 7d|: the High-Demand Movers ranking, summary-only
+  | "verdict"; // the price verdict, best first
 
 export type SortDir = "asc" | "desc";
+
+/** The sortable table columns of the Market, in display order; `vendor_profit` and `abs_delta_pct` rank presets only. */
+export const TABLE_SORT_KEYS: readonly CatalogSortKey[] = [
+  "name",
+  "verdict",
+  "low30",
+  "min_price",
+  "median_7d",
+  "delta_pct",
+  "best_buy_pct",
+  "best_sell_pct",
+  "supply",
+  "sold_low_day",
+  "dos",
+  "relist_noise",
+  "demand_conf",
+];
+
+export const SORT_LABELS: Record<CatalogSortKey, string> = {
+  name: "Item",
+  verdict: "Verdict",
+  low30: "Low30",
+  min_price: "Min",
+  median_7d: "7d Med",
+  delta_pct: "vs 7d",
+  supply: "Supply",
+  sold_low_day: "Sold/day",
+  dos: "DoS",
+  relist_noise: "Relist",
+  demand_conf: "Demand",
+  best_buy_pct: "Best Buy",
+  best_sell_pct: "Best Sell",
+  vendor_profit: "Vendor Profit",
+  abs_delta_pct: "Move vs 7d",
+};
+
+/** The direction a column sorts in when first picked (deepest discount, highest premium, most sales first). */
+export const DEFAULT_SORT_DIR: Record<CatalogSortKey, SortDir> = {
+  name: "asc",
+  verdict: "asc", // best verdict first
+  low30: "asc",
+  min_price: "asc",
+  median_7d: "asc",
+  delta_pct: "asc",
+  supply: "desc",
+  sold_low_day: "desc",
+  dos: "asc",
+  relist_noise: "asc",
+  demand_conf: "desc",
+  best_buy_pct: "asc",
+  best_sell_pct: "desc",
+  vendor_profit: "desc",
+  abs_delta_pct: "desc",
+};
+
+/** One-click preset views: each applies its own gate (demand, vendor profit, or live sell window) and ranking. */
+export type CatalogPreset = "top-drops" | "instant-buys" | "sell-window" | "high-demand";
+
+export interface CatalogPresetDef {
+  id: CatalogPreset;
+  label: string;
+  /** A lower-case noun phrase describing the view ("proven-demand items … at the biggest discount"); read after "This view lists" or as a tooltip. */
+  hint: string;
+  demand: CatalogDemandFilter;
+  sortKey: CatalogSortKey;
+  /** The preset's own gate beyond `demand`; the ranking itself is `sortKey` with its default direction. */
+  matches?: (item: CatalogItem, context: CatalogContext) => boolean;
+}
+
+/** What a filter pass may need from the page: the starred IDs and the live clock (UTC hour 0..23). */
+export interface CatalogContext {
+  starredIds: ReadonlySet<number>;
+  nowUtcHour: number;
+}
+
+export const CATALOG_PRESETS: readonly CatalogPresetDef[] = [
+  {
+    id: "top-drops",
+    label: "Top Drops",
+    hint: "proven-demand items (MED+ with sales) at the biggest discount to their 7-day median",
+    demand: "MED+",
+    sortKey: "delta_pct",
+    matches: (item) => item.sold_low_day > 0 && deltaPct(item) !== null,
+  },
+  {
+    id: "instant-buys",
+    label: "Instant Buys",
+    hint: "items priced below vendor sell price — buy and vendor for a certain profit, ranked by that profit",
+    demand: "all",
+    sortKey: "vendor_profit",
+    matches: (item) => verdictForItem(item) === "INSTANT BUY",
+  },
+  {
+    id: "sell-window",
+    label: "Sell Window Now",
+    hint: "proven-demand items (MED+) whose best 3-hour selling window is open right now, best premium first",
+    demand: "MED+",
+    sortKey: "best_sell_pct",
+    matches: (item, context) => item.best_sell_hour !== null && inUtcWindow(context.nowUtcHour, item.best_sell_hour),
+  },
+  {
+    id: "high-demand",
+    label: "High-Demand Movers",
+    hint: "HIGH-confidence demand items, ranked by the biggest price move vs the 7-day median (either direction)",
+    demand: "HIGH",
+    sortKey: "abs_delta_pct",
+    matches: (item) => deltaPct(item) !== null,
+  },
+];
+
+export function isCatalogPreset(value: unknown): value is CatalogPreset {
+  return CATALOG_PRESETS.some((preset) => preset.id === value);
+}
+
+export function presetById(id: CatalogPreset | null | undefined): CatalogPresetDef | null {
+  return id ? (CATALOG_PRESETS.find((preset) => preset.id === id) ?? null) : null;
+}
 
 export interface CatalogQuery {
   search: string;
@@ -35,6 +158,8 @@ export interface CatalogQuery {
   hideRandomSuffix: boolean;
   sortBy: CatalogSortKey;
   sortDir: SortDir;
+  starred: boolean; // only the browser-local starred items
+  preset: CatalogPreset | null; // an active preset view, or null
 }
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
@@ -45,7 +170,32 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   hideRandomSuffix: true,
   sortBy: "sold_low_day",
   sortDir: "desc",
+  starred: false,
+  preset: null,
 };
+
+/**
+ * `query` with the preset applied: its demand gate and ranking replace the current ones. A null or unknown
+ * preset only drops the preset flag — whatever demand and sort the query already carries stay.
+ */
+export function applyPreset(query: CatalogQuery, preset: CatalogPreset | null): CatalogQuery {
+  const def = presetById(preset);
+  if (!def) return { ...query, preset: null };
+  return { ...query, demand: def.demand, sortBy: def.sortKey, sortDir: DEFAULT_SORT_DIR[def.sortKey], preset: def.id };
+}
+
+/** `query` with the active preset switched off: the demand gate and ranking the preset had set go back to the defaults. */
+export function clearPreset(query: CatalogQuery): CatalogQuery {
+  return { ...query, demand: DEFAULT_CATALOG_QUERY.demand, sortBy: DEFAULT_CATALOG_QUERY.sortBy, sortDir: DEFAULT_CATALOG_QUERY.sortDir, preset: null };
+}
+
+/** Resets filters and any active preset; keeps a non-preset table-column sort, otherwise restores the default sort. */
+export function resetCatalogFilters(query: CatalogQuery): CatalogQuery {
+  if (query.preset === null && TABLE_SORT_KEYS.includes(query.sortBy)) {
+    return { ...DEFAULT_CATALOG_QUERY, sortBy: query.sortBy, sortDir: query.sortDir };
+  }
+  return { ...DEFAULT_CATALOG_QUERY };
+}
 
 export interface AnalyzedTier {
   unitPrice: number;
@@ -93,6 +243,8 @@ const RANGE_SECONDS: Record<ChartRange, number> = {
 const nameCollator = new Intl.Collator("en", { sensitivity: "base" });
 
 let catalogPromise: Promise<CatalogItem[]> | null = null;
+let loadedIconBaseUrl: string | null = null;
+let dealsPromise: Promise<DealsPayload> | null = null;
 const shardPromises = new Map<number, Promise<ItemShardPayload>>();
 
 export function shardForItem(itemId: number): number {
@@ -104,12 +256,31 @@ export function shardForItem(itemId: number): number {
 export function fetchCatalog(): Promise<CatalogItem[]> {
   if (catalogPromise) return catalogPromise;
   const pending = request<CatalogPayload>("/api/market/catalog")
-    .then((payload) => catalogItems(payload))
+    .then((payload) => {
+      loadedIconBaseUrl = payload.icon_base_url ?? null;
+      return catalogItems(payload);
+    })
     .catch((err: unknown) => {
       if (catalogPromise === pending) catalogPromise = null;
       throw err;
     });
   catalogPromise = pending;
+  return pending;
+}
+
+/** The loaded catalog envelope's `icon_base_url`, or null before the catalog loads (or on an older snapshot). */
+export function catalogIconBaseUrl(): string | null {
+  return loadedIconBaseUrl;
+}
+
+/** Fetches the public `deals` board (`/api/market/deals`) once and caches it in module memory. */
+export function fetchDeals(): Promise<DealsPayload> {
+  if (dealsPromise) return dealsPromise;
+  const pending = request<DealsPayload>("/api/market/deals").catch((err: unknown) => {
+    if (dealsPromise === pending) dealsPromise = null;
+    throw err;
+  });
+  dealsPromise = pending;
   return pending;
 }
 
@@ -126,9 +297,11 @@ export function fetchItemShard(itemId: number): Promise<ItemShardPayload> {
   return pending;
 }
 
-/** Clears cached catalog and shard promises (used by tests). */
+/** Clears cached catalog, shard, and deals promises (used by tests). */
 export function clearMarketCache(): void {
   catalogPromise = null;
+  loadedIconBaseUrl = null;
+  dealsPromise = null;
   shardPromises.clear();
 }
 
@@ -146,6 +319,27 @@ export function itemDisplayName(item: Pick<CatalogItem, "item_id" | "name">): st
 export function deltaPct(item: Pick<CatalogItem, "low30" | "median_7d">): number | null {
   if (item.median_7d === null || item.median_7d <= 0 || item.low30 <= 0) return null;
   return ((item.low30 - item.median_7d) / item.median_7d) * 100;
+}
+
+const DAY_SECONDS = 24 * 3600;
+
+/**
+ * The item's exact 24-hour median of `min_price`: the catalog's `median_24h` when it has one, else computed
+ * from the shard's priced bars in the trailing 24 h (inclusive) of the newest bar — the exporter's own
+ * rule — so older snapshots still get a figure. Null when neither yields a price.
+ */
+export function trailingMedian24h(median24h: number | null, bars: readonly Bar[], timestamps: readonly number[]): number | null {
+  if (median24h !== null && median24h > 0) return median24h;
+  const newest = timestamps[timestamps.length - 1];
+  if (newest === undefined) return null;
+  const cutoff = newest - DAY_SECONDS;
+  const prices: number[] = [];
+  for (const bar of bars) {
+    const ts = timestamps[bar[0]];
+    if (ts === undefined || ts < cutoff || bar[1] <= 0) continue;
+    prices.push(bar[1]);
+  }
+  return prices.length > 0 ? exactMedian(prices) : null;
 }
 
 /** Minimum AH buyout needed to net at least vendor `sell_price` after the 5% AH cut. */
@@ -208,21 +402,45 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
       return item.best_buy_pct;
     case "best_sell_pct":
       return item.best_sell_pct;
+    case "vendor_profit":
+      return item.sell_price > 0 && effectivePrice(item) > 0 ? item.sell_price - effectivePrice(item) : null;
+    case "abs_delta_pct": {
+      const pct = deltaPct(item);
+      return pct === null ? null : Math.abs(pct);
+    }
+    case "verdict": {
+      const verdict = verdictForItem(item);
+      const rank = verdict ? VERDICT_ORDER.indexOf(verdict) : -1;
+      return rank >= 0 ? rank : null;
+    }
   }
 }
 
-/** Filters and sorts catalog items without mutating the input array. Null sort values always sort last. */
-export function filterAndSortCatalog(items: readonly CatalogItem[], query: Partial<CatalogQuery> = {}): CatalogItem[] {
+/**
+ * Filters and sorts catalog items without mutating the input array. Null sort values always sort last.
+ * `query.starred` keeps only `context.starredIds`; an active `query.preset` adds the preset's own gate
+ * (the demand gate and ranking are already part of the query). Starred filtering without a context matches nothing.
+ */
+export function filterAndSortCatalog(
+  items: readonly CatalogItem[],
+  query: Partial<CatalogQuery> = {},
+  context: Partial<CatalogContext> = {},
+): CatalogItem[] {
   const q: CatalogQuery = { ...DEFAULT_CATALOG_QUERY, ...query };
   const rawSearch = q.search.trim().toLowerCase();
   const idSearch = rawSearch.startsWith("#") ? rawSearch.slice(1) : rawSearch;
   const isNumericSearch = idSearch.length > 0 && /^\d+$/.test(idSearch);
+  const starredIds = context.starredIds ?? new Set<number>();
+  const nowUtcHour = context.nowUtcHour ?? new Date().getUTCHours();
+  const preset = presetById(q.preset);
 
   const filtered = items.filter((item) => {
     if (q.hideRandomSuffix && item.is_random_suffix) return false;
     if (!matchesKind(item, q.kind)) return false;
     if (!matchesDemand(item, q.demand)) return false;
     if (!matchesQuality(item, q.quality)) return false;
+    if (q.starred && !starredIds.has(item.item_id)) return false;
+    if (preset?.matches && !preset.matches(item, { starredIds, nowUtcHour })) return false;
     if (rawSearch.length > 0) {
       const nameMatch = item.name !== null && item.name.toLowerCase().includes(rawSearch);
       const idMatch = isNumericSearch && String(item.item_id).startsWith(idSearch);

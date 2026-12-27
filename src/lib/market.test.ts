@@ -8,6 +8,7 @@ import {
   clearMarketCache,
   deltaPct,
   fetchCatalog,
+  fetchDeals,
   fetchItemShard,
   filterAndSortCatalog,
   filterBarsByRange,
@@ -15,10 +16,12 @@ import {
   formatDeltaPct,
   itemKind,
   shardForItem,
+  trailingMedian24h,
   vendorAhFloor,
+  catalogIconBaseUrl,
 } from "./market";
 import { CATALOG_COLS, catalogItems } from "../types/ah";
-import type { Bar, CatalogItem, CatalogPayload, ItemShardPayload } from "../types/ah";
+import type { Bar, CatalogItem, CatalogPayload, DealsPayload, ItemShardPayload } from "../types/ah";
 
 function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
   return {
@@ -46,6 +49,8 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     best_buy_pct: null,
     best_sell_hour: null,
     best_sell_pct: null,
+    median_24h: null,
+    icon: null,
     ...overrides,
   };
 }
@@ -459,22 +464,29 @@ describe("filterBarsByRange", () => {
   });
 });
 
-describe("catalogItems timing columns", () => {
+describe("catalogItems optional trailing columns", () => {
   const row = (tail: unknown[]): unknown[] => [13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, ...tail];
   const payload = (cols: readonly string[], rows: unknown[][]) => catalogItems({ schema_version: 1, generated_at: "2026-12-19T18:44:55Z", cols: [...cols], rows });
 
-  test("resolves the four trailing best_* columns", () => {
-    const [item] = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5])]);
-    expect(item).toMatchObject({ best_buy_hour: 3, best_buy_pct: -14.2, best_sell_hour: 15, best_sell_pct: 18.5 });
+  test("CATALOG_COLS is the exporter's 26-column row: 20 core, 4 timing, median_24h, icon", () => {
+    expect(CATALOG_COLS).toHaveLength(26);
+    expect(CATALOG_COLS.slice(20)).toEqual(["best_buy_hour", "best_buy_pct", "best_sell_hour", "best_sell_pct", "median_24h", "icon"]);
+  });
+
+  test("resolves the four trailing best_* columns plus median_24h and icon", () => {
+    const [item] = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5, 149000.5, "132889"])]);
+    expect(item).toMatchObject({ best_buy_hour: 3, best_buy_pct: -14.2, best_sell_hour: 15, best_sell_pct: 18.5, median_24h: 149000.5, icon: "132889" });
   });
 
   test("an older payload without the columns, or with them empty, maps to null — never undefined", () => {
-    const older = CATALOG_COLS.slice(0, 20);
+    const older = CATALOG_COLS.slice(0, 20); // a snapshot from before the timing pass
+    const timed = CATALOG_COLS.slice(0, 24); // a snapshot from before median_24h / icon
     const sparse = CATALOG_COLS; // declared but absent from the row
-    const items = [...payload(older, [row([])]), ...payload(sparse, [row([])]), ...payload(sparse, [row([4, -9.1, null, undefined])])];
-    expect(items[0]).toMatchObject({ name: "Black Lotus", best_buy_hour: null, best_buy_pct: null, best_sell_hour: null, best_sell_pct: null });
-    expect(items[1]).toMatchObject({ best_buy_hour: null, best_sell_pct: null });
-    expect(items[2]).toMatchObject({ best_buy_hour: 4, best_buy_pct: -9.1, best_sell_hour: null, best_sell_pct: null });
+    const items = [...payload(older, [row([])]), ...payload(timed, [row([4, -9.1, null, undefined])]), ...payload(sparse, [row([])]), ...payload(sparse, [row([4, -9.1, null, undefined, null, ""] )])];
+    expect(items[0]).toMatchObject({ name: "Black Lotus", best_buy_hour: null, best_buy_pct: null, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null });
+    expect(items[1]).toMatchObject({ best_buy_hour: 4, best_buy_pct: -9.1, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null });
+    expect(items[2]).toMatchObject({ best_buy_hour: null, best_sell_pct: null, median_24h: null, icon: null });
+    expect(items[3]).toMatchObject({ median_24h: null, icon: "" }); // "" (no icon) is left for resolveIconUrl to treat as null
     for (const item of items) expect(Object.values(item).includes(undefined)).toBe(false);
   });
 });
@@ -540,9 +552,99 @@ describe("fetchCatalog & fetchItemShard caching", () => {
   });
 });
 
+describe("deals & icon base URL caching", () => {
+  afterEach(clearMarketCache);
+
+  test("fetchDeals caches /api/market/deals, evicts a failed request, and clearMarketCache resets it", async () => {
+    const payload: DealsPayload = {
+      schema_version: 1,
+      generated_at: "2026-12-19T18:44:55Z",
+      latest_snapshot_ts: 1797703374,
+      house_id: 111,
+      counts: { buy_resell: 0, disenchant: 0, crafts: 0, recipes: 0 },
+      buy_resell: [],
+      disenchant: [],
+      crafts: [],
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("missing", { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchDeals()).rejects.toThrow("API 404");
+    const first = await fetchDeals(); // the failed request was evicted, so this one fetches again
+    expect(await fetchDeals()).toBe(first); // and is then served from the cache
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/market/deals", undefined);
+    clearMarketCache();
+    expect(await fetchDeals()).not.toBe(first); // a fresh object from a fresh fetch
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test("fetchCatalog exposes the envelope's icon_base_url (null on an older snapshot or before the load)", async () => {
+    expect(catalogIconBaseUrl()).toBeNull();
+    const payload = (iconBaseUrl?: string): CatalogPayload => ({
+      schema_version: 1,
+      generated_at: "2026-12-19T18:44:55Z",
+      ...(iconBaseUrl ? { icon_base_url: iconBaseUrl } : {}),
+      cols: [...CATALOG_COLS],
+      rows: [[13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, 5, -22.1, 19, 18.7, 150000, "132889"]],
+    });
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload("https://render.worldofwarcraft.com/forever-us/icons/56")), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(payload()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const [item] = await fetchCatalog();
+    expect(catalogIconBaseUrl()).toBe("https://render.worldofwarcraft.com/forever-us/icons/56");
+    expect(item).toMatchObject({ item_id: 13468, median_24h: 150000, icon: "132889", best_sell_hour: 19 });
+    clearMarketCache();
+    expect(catalogIconBaseUrl()).toBeNull();
+    await fetchCatalog();
+    expect(catalogIconBaseUrl()).toBeNull();
+  });
+});
+
+describe("trailingMedian24h", () => {
+  const H = 3600;
+  const newest = 1_800_000 * H; // an aligned epoch so the 24 h cutoff lands exactly on a bar
+  const timestamps = Array.from({ length: 7 * 24 + 1 }, (_, i) => newest - (7 * 24 - i) * H);
+
+  test("prefers the catalog's median_24h and only computes without one", () => {
+    const last = timestamps.length - 1;
+    expect(trailingMedian24h(2140, [[last, 1, 1, 1, 1, 0, 0]], timestamps)).toBe(2140);
+    expect(trailingMedian24h(null, [[last, 1, 1, 1, 1, 0, 0]], timestamps)).toBe(1);
+    expect(trailingMedian24h(0, [[last, 500, 500, 500, 1, 0, 0]], timestamps)).toBe(500); // 0 is "unpriced" → compute
+  });
+
+  test("is the exact median of min_price over the priced bars of the trailing 24 h (inclusive) of the newest bar", () => {
+    const bar = (hoursAgo: number, min: number): Bar => [timestamps.indexOf(newest - hoursAgo * H), min, min * 2, min * 3, 9, 1, 0];
+    // Odd count: the middle value.
+    const odd = [bar(0, 100), bar(5, 300), bar(23, 200), bar(30, 9999), bar(25, 7777)];
+    expect(trailingMedian24h(null, odd, timestamps)).toBe(200);
+    // The cutoff is inclusive like the exporter's: the bar exactly 24 h back still counts, 25 h does not.
+    expect(trailingMedian24h(null, [bar(0, 100), bar(24, 300), bar(25, 5000)], timestamps)).toBe(200);
+    // Even count: the mean of the middle pair, like Python's statistics.median.
+    expect(trailingMedian24h(null, [bar(1, 100), bar(2, 300), bar(3, 200), bar(4, 400), bar(40, 5000)], timestamps)).toBe(250);
+    // Unpriced bars (min ≤ 0) never count, and the cutoff is against the shard's newest bar — not the item's own.
+    expect(trailingMedian24h(null, [bar(1, 0), bar(2, -5), bar(3, 300), bar(25, 1000)], timestamps)).toBe(300);
+    expect(trailingMedian24h(2123.5, [], timestamps)).toBe(2123.5);
+  });
+
+  test("nothing priced in the window, no bars, or no timestamps → null (never NaN)", () => {
+    expect(trailingMedian24h(null, [], timestamps)).toBeNull();
+    expect(trailingMedian24h(null, [], [])).toBeNull();
+    expect(trailingMedian24h(null, [[0, 0, 0, 0, 1, 0, 0]], [newest])).toBeNull();
+    expect(trailingMedian24h(null, [[7, 100, 100, 100, 1, 0, 0]], [])).toBeNull(); // ts_idx outside the timestamps
+    expect(trailingMedian24h(null, [[0, 100, 100, 100, 1, 0, 0], [1, 300, 300, 300, 1, 0, 0]], [newest - 48 * H, newest])).toBe(300); // only the newest bar is in window
+  });
+});
+
 describe("market UI widgets (SSR smoke)", () => {
-  test("PriceHistoryChart renders empty, single-point, and multi-point with vendor floor without NaN", () => {
-    const emptyHtml = renderToStaticMarkup(createElement(PriceHistoryChart, { bars: [], timestamps: [], vendorFloor: 0 }));
+  test("PriceHistoryChart renders empty, single-point, and multi-point with vendor floor without NaN; the range is controlled", () => {
+    const noop = () => {};
+    const emptyHtml = renderToStaticMarkup(createElement(PriceHistoryChart, { bars: [], timestamps: [], vendorFloor: 0, range: "7d", onRangeChange: noop }));
     expect(emptyHtml).toContain("No price history bars");
 
     const singleHtml = renderToStaticMarkup(
@@ -550,6 +652,8 @@ describe("market UI widgets (SSR smoke)", () => {
         bars: [[0, 1000, 1100, 1200, 5, 2, 1]],
         timestamps: [1797700000],
         vendorFloor: 1050,
+        range: "7d",
+        onRangeChange: noop,
       }),
     );
     expect(singleHtml).not.toContain("NaN");
@@ -564,6 +668,8 @@ describe("market UI widgets (SSR smoke)", () => {
         ],
         timestamps: [1797690000, 1797693600, 1797697200],
         vendorFloor: 950,
+        range: "24h",
+        onRangeChange: noop,
       }),
     );
     expect(multiHtml).not.toContain("NaN");
@@ -571,6 +677,10 @@ describe("market UI widgets (SSR smoke)", () => {
     expect(multiHtml).toContain("Vendor floor");
     expect(multiHtml).toContain('class="mkt-swatch mkt-swatch-dashed" style="border-color:#5aa9ff"');
     expect(multiHtml).toContain('stroke="#5aa9ff"');
+    // The controlled range is the pressed segment, and the aria-label names it.
+    expect(multiHtml.match(/aria-pressed="true"[^>]*>24h</)).not.toBeNull();
+    expect(multiHtml.match(/aria-pressed="true"[^>]*>7d</)).toBeNull();
+    expect(multiHtml).toContain("Price and volume chart (24h, 3 hourly bars)");
   });
 
   test("OrderBookLadder renders empty state and flags bait tiers", () => {

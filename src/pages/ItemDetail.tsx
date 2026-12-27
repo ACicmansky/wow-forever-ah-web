@@ -1,8 +1,9 @@
-/** Deep-linkable item detail view: KPIs, best times, vendor floor, 7-day chart, order book, watchlist handoff. */
+/** Deep-linkable item detail view: KPIs, price verdict, best times, vendor floor, 7-day chart (range in the URL), order book, watchlist handoff. */
 import { useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
 import {
   BAIT_LOW30_RATIO,
+  catalogIconBaseUrl,
   deltaPct,
   fetchCatalog,
   fetchItemShard,
@@ -10,14 +11,22 @@ import {
   formatRate,
   itemDisplayName,
   itemKind,
+  trailingMedian24h,
   vendorAhFloor,
 } from "../lib/market";
-import { Link } from "../lib/router";
+import type { ChartRange } from "../lib/market";
+import { Link, useRouter } from "../lib/router";
+import { isStarred, toggleStarred } from "../lib/starred";
+import { chartRangePath, parseChartRange } from "../lib/url";
+import { describeVerdict, effectivePrice, verdictFor, verdictTone } from "../lib/verdict";
 import type { CatalogItem, ItemShardPayload } from "../types/ah";
+import { ItemIcon } from "../components/ItemIcon";
 import { Money } from "../components/Money";
+import { StarButton } from "../components/StarButton";
 import { BestTimesCard } from "../components/market/BestTimesCard";
 import { OrderBookLadder } from "../components/market/OrderBookLadder";
 import { PriceHistoryChart } from "../components/market/PriceHistoryChart";
+import { VerdictBadge } from "../components/market/VerdictBadge";
 import "../styles/market.css";
 
 interface LoadState {
@@ -48,7 +57,10 @@ function deltaClass(pct: number): string {
 
 export function ItemDetail({ id }: { id: string }) {
   const itemId = parseItemId(id);
+  const { path, search, navigate } = useRouter();
+  const chartRange = parseChartRange(search);
   const [reloadTick, setReloadTick] = useState(0);
+  const [starred, setStarred] = useState(() => itemId !== null && isStarred(itemId));
   const [state, setState] = useState<LoadState>({
     loading: true,
     item: null,
@@ -56,6 +68,15 @@ export function ItemDetail({ id }: { id: string }) {
     catalogError: null,
     shardError: null,
   });
+
+  useEffect(() => {
+    setStarred(itemId !== null && isStarred(itemId));
+  }, [itemId]);
+
+  const toggleStar = (target: number) => {
+    const next = toggleStarred(target);
+    if (target === itemId) setStarred(next.includes(target));
+  };
 
   useEffect(() => {
     if (itemId === null) return;
@@ -149,6 +170,15 @@ export function ItemDetail({ id }: { id: string }) {
   const effectiveLow30 = item?.low30 ?? latestBar?.[2] ?? 0;
   const minLooksBait = item !== null && item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
   const atOrBelowFloor = floor > 0 && effectiveLow30 > 0 && effectiveLow30 <= floor;
+  const timestamps = state.shard?.timestamps ?? [];
+  // The catalog's own 24-hour median, or the same figure computed from the item's bars on an older snapshot.
+  const median24h = item ? trailingMedian24h(item.median_24h, bars, timestamps) : null;
+  const goingPrice = item ? effectivePrice(item) : 0;
+  const verdict = item ? verdictFor(goingPrice, item.median_7d, item.sell_price) : null;
+  const name = item ? itemDisplayName(item) : `Item #${itemId}`;
+
+  const changeChartRange = (range: ChartRange) =>
+    navigate(chartRangePath(path, search, range), { replace: true });
 
   return (
     <div className="mkt-stack">
@@ -162,7 +192,8 @@ export function ItemDetail({ id }: { id: string }) {
         <div className="mkt-detail-top">
           <div className="mkt-detail-title-group">
             <div className="mkt-detail-title-row">
-              <h1 className={qualityClass}>{item ? itemDisplayName(item) : `Item #${itemId}`}</h1>
+              <ItemIcon icon={item?.icon} quality={item?.quality} size={40} iconBaseUrl={catalogIconBaseUrl()} />
+              <h1 className={qualityClass}>{name}</h1>
               <span className="mkt-item-id">#{itemId}</span>
             </div>
             {item && (
@@ -177,10 +208,20 @@ export function ItemDetail({ id }: { id: string }) {
             )}
           </div>
 
-          <Link to={`/alerts?add=${itemId}`} className="btn btn-primary mkt-watch-btn">
-            + Watchlist
-          </Link>
+          <div className="mkt-detail-actions">
+            <StarButton itemId={itemId} name={name} starred={starred} onToggle={toggleStar} withLabel className="mkt-star-detail" />
+            <Link to={`/alerts?add=${itemId}`} className="btn btn-primary mkt-watch-btn">
+              + Watchlist
+            </Link>
+          </div>
         </div>
+
+        {verdict && (
+          <div className={`mkt-verdict-banner ${verdictTone(verdict)}`} role="status">
+            <VerdictBadge verdict={verdict} />
+            <span>{describeVerdict(verdict, goingPrice, item?.median_7d ?? null, item?.sell_price ?? 0, median24h)}</span>
+          </div>
+        )}
 
         {state.catalogError && (
           <>
@@ -224,6 +265,18 @@ export function ItemDetail({ id }: { id: string }) {
                 ) : (
                   "No live listing"
                 )}
+              </span>
+            </div>
+
+            <div className="mkt-kpi">
+              <span className="mkt-kpi-label">24h Median</span>
+              <span className="mkt-kpi-val">{median24h !== null && median24h > 0 ? <Money copper={median24h} /> : "—"}</span>
+              <span className="mkt-kpi-sub">
+                {item.median_24h !== null && item.median_24h > 0
+                  ? "Trailing 24 h min price"
+                  : median24h !== null && median24h > 0
+                    ? "From the hourly bars"
+                    : "No priced bar in 24 h"}
               </span>
             </div>
 
@@ -276,7 +329,7 @@ export function ItemDetail({ id }: { id: string }) {
         )}
       </section>
 
-      <BestTimesCard bars={bars} timestamps={state.shard?.timestamps ?? []} fallback={item} />
+      <BestTimesCard bars={bars} timestamps={timestamps} fallback={item} />
 
       {state.shardError ? (
         <section className="card mkt-section-card">
@@ -291,11 +344,7 @@ export function ItemDetail({ id }: { id: string }) {
         </section>
       ) : (
         <>
-          <PriceHistoryChart
-            bars={bars}
-            timestamps={state.shard?.timestamps ?? []}
-            vendorFloor={floor}
-          />
+          <PriceHistoryChart bars={bars} timestamps={timestamps} vendorFloor={floor} range={chartRange} onRangeChange={changeChartRange} />
           <OrderBookLadder tiers={book} low30={effectiveLow30} />
         </>
       )}

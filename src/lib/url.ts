@@ -1,0 +1,117 @@
+/**
+ * Shareable URL state: the Market's search, filters, sort, starred / preset view and page, the Item
+ * Detail chart range, and the Deals tab all live in `location.search`, so a copied URL reopens the same
+ * view. Defaults are omitted (the bare `/` is the default Market) and anything invalid or unknown falls
+ * back to its default instead of failing.
+ */
+import {
+  CATALOG_QUALITIES,
+  DEFAULT_CATALOG_QUERY,
+  DEFAULT_SORT_DIR,
+  SORT_LABELS,
+  applyPreset,
+  isCatalogPreset,
+  presetById,
+  type CatalogDemandFilter,
+  type CatalogKindFilter,
+  type CatalogQuery,
+  type CatalogSortKey,
+  type ChartRange,
+  type SortDir,
+} from "./market";
+
+const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
+const DEMANDS: readonly CatalogDemandFilter[] = ["all", "HIGH", "MED+"];
+const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
+const RANGES: readonly ChartRange[] = ["24h", "3d", "7d"];
+const DIRECTIONS: readonly SortDir[] = ["asc", "desc"];
+const MARKET_KEYS = new Set(["q", "kind", "demand", "quality", "random", "starred", "preset", "sort", "dir", "page"]);
+
+export const DEALS_TABS = ["buy_resell", "disenchant", "crafts"] as const;
+export type DealsTab = (typeof DEALS_TABS)[number];
+export const DEFAULT_DEALS_TAB: DealsTab = "buy_resell";
+
+/** The Market page's whole shareable state: the query plus the page. */
+export interface MarketUrlState {
+  query: CatalogQuery;
+  page: number;
+}
+
+function one<T extends string>(params: URLSearchParams, key: string, allowed: readonly T[], fallback: T): T {
+  const value = params.get(key);
+  return value !== null && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+/**
+ * The Market state encoded in a query string, or null when it carries no Market key at all (the bare `/`),
+ * so the page can fall back to its session-remembered state. An active preset re-applies its own demand
+ * gate and ranking, which the URL therefore leaves out.
+ */
+export function parseMarketQuery(search: string): MarketUrlState | null {
+  const params = new URLSearchParams(search);
+  if (![...params.keys()].some((key) => MARKET_KEYS.has(key))) return null;
+  const sortBy = one(params, "sort", Object.keys(SORT_LABELS) as CatalogSortKey[], DEFAULT_CATALOG_QUERY.sortBy);
+  const rawQuality = params.get("quality")?.toUpperCase();
+  const rawPage = Number(params.get("page"));
+  const query: CatalogQuery = {
+    search: params.get("q") ?? "",
+    kind: one(params, "kind", KINDS, "all"),
+    demand: one(params, "demand", DEMANDS, "all"),
+    quality: rawQuality && QUALITIES.has(rawQuality) ? rawQuality : "all",
+    hideRandomSuffix: params.get("random") !== "0", // hiding random-suffix greens is the default
+    sortBy,
+    sortDir: one(params, "dir", DIRECTIONS, DEFAULT_SORT_DIR[sortBy]),
+    starred: params.get("starred") === "1",
+    preset: null,
+  };
+  const preset = params.get("preset");
+  return { query: applyPreset(query, isCatalogPreset(preset) ? preset : null), page: Number.isSafeInteger(rawPage) && rawPage > 1 ? rawPage : 1 };
+}
+
+/** The canonical `?…` for a Market state (empty string for the default view); `parseMarketQuery` reads it back. */
+export function marketSearch({ query, page }: MarketUrlState): string {
+  const params = new URLSearchParams();
+  const preset = presetById(query.preset);
+  const presetDir = preset ? DEFAULT_SORT_DIR[preset.sortKey] : null;
+  if (query.search) params.set("q", query.search);
+  if (query.kind !== "all") params.set("kind", query.kind);
+  if (query.demand !== "all" && query.demand !== preset?.demand) params.set("demand", query.demand);
+  if (query.quality !== "all") params.set("quality", query.quality);
+  if (!query.hideRandomSuffix) params.set("random", "0");
+  if (query.starred) params.set("starred", "1");
+  if (query.preset) params.set("preset", query.preset);
+  if (query.sortBy !== DEFAULT_CATALOG_QUERY.sortBy && query.sortBy !== preset?.sortKey) params.set("sort", query.sortBy);
+  if (query.sortDir !== DEFAULT_SORT_DIR[query.sortBy] && query.sortDir !== presetDir) params.set("dir", query.sortDir);
+  if (page > 1) params.set("page", String(page));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** `search` with `key` set to `value`, or removed when `value` is null; other parameters are kept. */
+export function withParam(search: string, key: string, value: string | null): string {
+  const params = new URLSearchParams(search);
+  if (value === null) params.delete(key);
+  else params.set(key, value);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** The Item Detail chart range in the URL (`?range=24h`); the default `7d` when absent or invalid. */
+export function parseChartRange(search: string): ChartRange {
+  return one(new URLSearchParams(search), "range", RANGES, "7d");
+}
+
+/** `path` with `?range=` updated (`7d` is the default and omitted); other parameters are kept. */
+export function chartRangePath(path: string, search: string, range: ChartRange): string {
+  return `${path || "/"}${withParam(search, "range", range === "7d" ? null : range)}`;
+}
+
+/** `/deals` or `/deals?tab=<tab>`; the default tab needs no parameter. */
+export function dealsPath(tab: DealsTab): string {
+  return tab === DEFAULT_DEALS_TAB ? "/deals" : `/deals?tab=${encodeURIComponent(tab)}`;
+}
+
+/** The Deals tab in the URL; the default when absent or unknown. */
+export function parseDealsTab(search: string): DealsTab {
+  return one(new URLSearchParams(search), "tab", DEALS_TABS, DEFAULT_DEALS_TAB);
+}

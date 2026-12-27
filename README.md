@@ -6,14 +6,16 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 - **Frontend:** Vite + React + TypeScript, a minimal History-API router, custom WoW Forever CSS (obsidian & gold,
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
-  `catalog`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
+  `catalog`, `deals`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
   (no catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
   the validated `config:alerts` write parses JSON).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
-  (keys `ops`, `catalog`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`), plus the
+  (keys `ops`, `catalog`, `deals`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`), plus the
   gzipped Lua `tooltip_lua` key published by the collector.
-  Catalog rows end with four optional timing columns — `best_buy_hour`, `best_buy_pct`, `best_sell_hour`, `best_sell_pct`
-  (see [Best Time to Buy & Sell](#best-time-to-buy--sell)); rows without them render no timing.
+  Catalog rows end with optional trailing columns — the four timing columns `best_buy_hour`, `best_buy_pct`,
+  `best_sell_hour`, `best_sell_pct` (see [Best Time to Buy & Sell](#best-time-to-buy--sell)), then `median_24h` and
+  `icon` — and the envelope carries `icon_base_url`; older snapshots without them resolve to `null` (Item Detail still
+  computes timing and the 24-hour median from the item's hourly bars, and missing icons render a placeholder).
   `config:alerts` is the one writable key: the `/alerts` editor saves it via `POST /api/admin/config`
   (strict validation → 400, > 64 KiB → 413, stale `expected_version` → 409 conflict).
 
@@ -22,9 +24,10 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | Path | Access |
 | --- | --- |
 | `/`, `/item/:id`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; when `PUBLIC_MARKET` is off, the client redirects `/` and `/item/:id` to `/login` if it has no session |
+| `/deals` (`?tab=buy_resell\|disenchant\|crafts`), `/crafts` | public Deals board (Buy & Resell · Disenchant Flips · Known Crafts); `/crafts` redirects to `/deals?tab=crafts`. Needs the market to be viewable (public, or a session) |
 | `/alerts` | public shell, but the page needs a session: signed-out visitors land on `/login?next=/alerts` and return to it (query kept, e.g. `?add=<id>`) after signing in |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
-| `/api/market/ops`, `/api/market/catalog`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
+| `/api/market/ops`, `/api/market/catalog`, `/api/market/deals`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
 | `/api/admin/ops`, `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
 
 Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
@@ -47,6 +50,92 @@ usable Bearer token is configured, every gated route answers `503` (auth never s
 
 Sessions are `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` cookies (`Secure` on HTTPS) holding
 `<expiry>.<HMAC-SHA256(expiry, AUTH_SECRET)>`; the password is compared through constant-time SHA-256 digests.
+
+## Public market API
+
+Every market route is a plain `GET` under the same gate (public while `PUBLIC_MARKET=true`, otherwise the session
+cookie or a Bearer token). The gzip keys stream exactly as the collector stored them (`Content-Encoding: gzip`, the
+Worker never parses them) with `Cache-Control: public, max-age=60` when public and `private, max-age=60` when not.
+
+| Route | KV key | Body |
+| --- | --- | --- |
+| `GET /api/market/ops` | `ops` | the public freshness summary only (`schema_version`, `generated_at`, `latest_snapshot_ts`, `houses`, `item_count`), redacted at the edge |
+| `GET /api/market/catalog` | `catalog` | `{schema_version: 1, generated_at, icon_base_url?, cols, rows}` — one row per item, 26 positional columns (`CATALOG_COLS` in `src/types/ah.ts`): 20 core, 4 optional timing, `median_24h` (exact median of `min_price` over the trailing 24 h priced bars, `number \| null`), `icon` (Blizzard render-CDN stem such as `"132889"`, a full `https://render.worldofwarcraft.com/...` URL when off-template, or `null`). `icon_base_url` is `https://render.worldofwarcraft.com/forever-{region}/icons/56`; older snapshots lack the trailing columns and the envelope field, which resolve to `null` |
+| `GET /api/market/deals` | `deals` | the public deals board (`schema_version: 1`): `generated_at`, `latest_snapshot_ts`, `house_id`, `counts {buy_resell, disenchant, crafts, recipes}`, and three ranked lists — `buy_resell` (liquid items under the vendor floor or ≥ 8 % under their 7-day median; `ref_kind` `vendor_floor` \| `median_7d`, `net_profit` / `margin_pct` after the 5 % AH cut, `is_instant_buy`, best buy/sell windows), `disenchant` (`de_value`, `mats [{item_id, name, chance, avg_qty, unit_price, expected_value}]`), `crafts` (`recipe_id`, `profession`, `mat_cost`, `sale_price`, `mats [{item_id, name, qty, unit_price, source: ah \| subcraft}]`). `404 {"error":"not_found","key":"deals"}` until the next hourly export publishes it |
+| `GET /api/market/items/:shard` | `items:0`…`items:15` | `{schema_version: 1, shard, generated_at, timestamps, cols, bars: {"<item_id>": [[ts_idx, min, low30, med, supply, sold_low, relist], …]}, books: {"<item_id>": [[unit_price, qty], …]}}`; `shard = item_id % 16`, anything but `0`…`15` is `400 {"error":"invalid_shard"}` |
+| `GET /api/market/tooltip` | `tooltip_lua` | the pre-rendered gzipped Lua table for the ForeverAHTooltip addon, `text/plain; charset=utf-8` |
+
+A key that is not published yet is always `404 {"error":"not_found","key":"<key>"}` with `Cache-Control: no-store`.
+
+## Price verdicts & the 24-hour median
+
+Every item carries a plain-English verdict using the in-game addon's `VerdictFor` median thresholds
+(`ForeverAHTooltip.lua`, `src/lib/verdict.ts`) on the going price (`low30`, else `min_price`):
+
+| Verdict | Rule |
+| --- | --- |
+| **INSTANT BUY** | priced below vendor `sell_price` (`price < sell_price`) — vendoring pays more than the listing, whatever the median says |
+| **GREAT BUY** | ≤ −15 % vs the 7-day median |
+| **GOOD BUY** | ≤ −8 % |
+| **FAIR** | < +8 % |
+| **HIGH** | ≤ +20 % |
+| **OVERPRICED** | > +20 % |
+
+No live listing, or no 7-day baseline (unless priced below vendor `sell_price`), means no verdict. **Market** shows the verdict as a
+compact badge in a sortable **Verdict** column (best first; the tooltip is the full sentence). **Item Detail** shows
+a banner — e.g. *Great buy — 18% below the 7d median (24h median 21s 40c).* — and a **24h Median** KPI: the
+catalog's `median_24h` when it has one, otherwise the same exact median computed from the item's own hourly bars
+in the shard, so older snapshots still get a figure.
+
+## Preset views & shareable URLs
+
+The whole Market view lives in the URL, so a copied link reopens the same list. `src/lib/url.ts` mirrors the
+search (`q`), kind (`kind`), demand (`demand`, e.g. `MED%2B`), quality (`quality`), random-suffix visibility
+(`random=0` shows them), the **Starred** filter (`starred=1`), the active preset (`preset`), the sort (`sort`,
+`dir`), and the page (`page`) through `history.replaceState`; defaults are omitted so the bare `/` is the default
+view, invalid values fall back to their defaults, and `dir` is left out when it is the picked column's own
+first-click direction. The Item Detail chart range rides along as `?range=24h` / `3d` / `7d` (default `7d`).
+
+Four preset buttons above the filters are gated so low-volume 1c junk never tops the list:
+
+| Preset | Gate | Ranking |
+| --- | --- | --- |
+| **Top Drops** | MED+ demand, at least one confident sale | biggest discount vs the 7-day median (`vs 7d` ascending) |
+| **Instant Buys** | priced below vendor `sell_price` (`price < sell_price`) — no demand gate, vendoring is instant | vendor profit (`sell_price − price`) descending |
+| **Sell Window Now** | MED+ demand and the item's best 3-hour UTC sell window covers the current hour (wraps midnight, e.g. 22:00–01:00) | best-sell premium descending |
+| **High-Demand Movers** | HIGH demand confidence only | biggest absolute move vs the 7-day median, either direction |
+
+An active preset owns the demand and sort controls (`/?preset=top-drops` is the whole URL); clicking it again
+switches it off, and any manual filter or sort edit leaves the preset (the highlight goes, the view stays), while
+narrowing the search or toggling **Starred** keeps it.
+
+## Starred items
+
+The `☆` on every Market row and on Item Detail stars an item **in this browser only**: a JSON array of item IDs
+under `faht_web_starred_v1` in `localStorage` (`src/lib/starred.ts`) — no login, no backend, distinct from the
+signed-in Alerts watchlist. The **★ Starred** chip on Market (synced to `?starred=1`) narrows the list to those
+items and shows how many are starred; corrupt storage reads as empty, and unavailable or write-refusing storage
+(private browsing, a full quota) falls back to session memory instead of throwing.
+
+## Deals board
+
+`/deals` reads `GET /api/market/deals` (the collector's own math, net of the 5 % AH cut) in three tabs kept in the
+URL (`?tab=`; `/crafts` is a short link to the Known Crafts tab):
+
+- **Buy & Resell** — buy-at price, the reference it exits at (`7d med` or `Vendor Floor`), discount, net profit,
+  margin, demand, supply / sold per day, and the best sell window on your clock.
+- **Disenchant Flips** — item and ilvl, buy-at, expected disenchant value, net profit, margin, and each material's
+  `chance × avg qty × unit price = expected value`.
+- **Known Crafts** — recipe and profession, material cost, sale price, net profit, margin, demand / days of supply,
+  best sell window, and the reagent breakdown (`qty × unit price`, tagged `(subcraft)` when cheaper to craft than buy).
+
+Until the first export writes the `deals` key the page shows a notice ("Deals snapshot not yet published —
+refreshes on the next hourly collector run"); a board with no opportunities above the collector's thresholds
+says so, including how many recipes were evaluated for Crafts. Icons come from Blizzard's render CDN only:
+`resolveIconUrl` expands the catalog's `icon` stem under the envelope's `icon_base_url` (`ItemIcon` falls back to
+Blizzard's standard `forever-eu` prefix when the catalog is not loaded), passes a full `render.worldofwarcraft.com`
+URL through, and refuses everything else — Wowhead or any third-party host is never rendered. A missing or failed icon becomes a
+same-size quality-tinted placeholder, so there is never a broken image or a layout shift.
 
 ## Best Time to Buy & Sell
 
@@ -118,7 +207,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes, config write, alert rules, market, timing, UI, router/API, money, mock API
+npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, UI (SSR), router/API, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -148,20 +237,26 @@ functions/_lib/auth.ts           HMAC session cookie, constant-time password/tok
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
-functions/api/...                auth, market, admin routes
-src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* columns → null)
+functions/api/...                auth, market (ops, catalog, deals, items/:shard, tooltip), admin routes
+src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` payload types
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
-src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels (pure, no DOM)
+src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
-src/lib/market.ts                cached catalog/shard fetches, shardForItem, filtering/sorting (incl. best_buy_pct / best_sell_pct), vendor floor, order-book analysis
+src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
+src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
+src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals
+src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
+src/lib/icons.ts                 resolveIconUrl: Blizzard render CDN only (stems under icon_base_url), never Wowhead
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
 src/lib/router.tsx               minimal History-API router + safeNextPath/loginPath
 src/components/OpsPill.tsx       collector freshness pill + details popover (internals only when signed in)
 src/components/Money.tsx         copper as gold/silver/copper-tinted spans
+src/components/ItemIcon.tsx      Blizzard item icon with a quality-tinted frame; same-size placeholder when missing or failed
+src/components/StarButton.tsx    the browser-local star toggle (compact row button or labelled on Item Detail)
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
-src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip)
+src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
-src/pages/                       Market, ItemDetail (Segment 3: catalog browser, 7d chart, vendor floor, order book, best times), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
+src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```

@@ -174,11 +174,15 @@ test("only the exact string \"true\" opens the market", () => {
 
 test("SPA routes, static assets, and the auth endpoints are always public", () => {
   const env = testEnv();
-  for (const path of ["/", "/login", "/item/12359", "/alerts", "/assets/app.js", "/favicon.svg", "/api/auth/login", "/api/auth/logout", "/api/auth/session"]) {
+  for (const path of ["/", "/login", "/item/12359", "/alerts", "/deals", "/crafts", "/assets/app.js", "/favicon.svg", "/api/auth/login", "/api/auth/logout", "/api/auth/session"]) {
     expect(isPublicPath(path, env), path).toBe(true);
   }
-  for (const path of ["/api/market/ops", "/api/market/items/3", "/api/admin/config", "/API/ADMIN/CONFIG", "/api/unknown"]) {
+  for (const path of ["/api/market/ops", "/api/market/items/3", "/api/market/deals", "/api/admin/config", "/API/ADMIN/CONFIG", "/api/unknown"]) {
     expect(isPublicPath(path, env), path).toBe(false);
+  }
+  // …and the public switch opens every market route alike.
+  for (const path of ["/api/market/deals", "/api/market/catalog", "/api/market/tooltip"]) {
+    expect(isPublicPath(path, testEnv({}, { PUBLIC_MARKET: "true" })), path).toBe(true);
   }
 });
 

@@ -40,6 +40,8 @@ function sampleItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     best_buy_pct: null,
     best_sell_hour: null,
     best_sell_pct: null,
+    median_24h: null,
+    icon: null,
     ...overrides,
   };
 }

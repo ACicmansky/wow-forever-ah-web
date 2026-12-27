@@ -1,9 +1,17 @@
-/** Searchable, filterable, multi-column sortable Auction House catalog browser. */
-import { useEffect, useMemo, useState } from "react";
+/** Searchable, filterable, multi-column sortable Auction House catalog browser whose whole view lives in the URL. */
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import {
   BAIT_LOW30_RATIO,
+  CATALOG_PRESETS,
+  CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
+  DEFAULT_SORT_DIR,
+  SORT_LABELS,
+  TABLE_SORT_KEYS,
+  applyPreset,
+  catalogIconBaseUrl,
+  clearPreset,
   deltaPct,
   fetchCatalog,
   filterAndSortCatalog,
@@ -12,12 +20,20 @@ import {
   formatRate,
   itemDisplayName,
   itemKind,
+  presetById,
+  resetCatalogFilters,
 } from "../lib/market";
-import type { CatalogDemandFilter, CatalogKindFilter, CatalogQuery, CatalogSortKey, SortDir } from "../lib/market";
-import { localWindow, timeZoneLabel } from "../lib/timing";
-import { Money } from "../components/Money";
-import { Link, useRouter } from "../lib/router";
+import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, SortDir } from "../lib/market";
 import type { CatalogItem } from "../types/ah";
+import { readStarred, toggleStarred } from "../lib/starred";
+import { localWindow, timeZoneLabel } from "../lib/timing";
+import { marketSearch, parseMarketQuery } from "../lib/url";
+import { describeVerdict, effectivePrice, verdictForItem, verdictPct } from "../lib/verdict";
+import { ItemIcon } from "../components/ItemIcon";
+import { Money } from "../components/Money";
+import { StarButton } from "../components/StarButton";
+import { VerdictBadge } from "../components/market/VerdictBadge";
+import { Link, useRouter } from "../lib/router";
 import "../styles/market.css";
 
 const PAGE_SIZE = 100;
@@ -37,12 +53,7 @@ const DEMAND_OPTIONS: { value: CatalogDemandFilter; label: string }[] = [
 
 const QUALITY_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "All qualities" },
-  { value: "POOR", label: "Poor" },
-  { value: "COMMON", label: "Common" },
-  { value: "UNCOMMON", label: "Uncommon" },
-  { value: "RARE", label: "Rare" },
-  { value: "EPIC", label: "Epic" },
-  { value: "LEGENDARY", label: "Legendary" },
+  ...CATALOG_QUALITIES.map((value) => ({ value, label: value[0] + value.slice(1).toLowerCase() })),
 ];
 
 interface ColumnDef {
@@ -52,26 +63,15 @@ interface ColumnDef {
   defaultDir: SortDir;
 }
 
-const COLUMNS: ColumnDef[] = [
-  { key: "name", label: "Item", defaultDir: "asc" },
-  { key: "low30", label: "Low30", numeric: true, defaultDir: "asc" },
-  { key: "min_price", label: "Min", numeric: true, defaultDir: "asc" },
-  { key: "median_7d", label: "7d Med", numeric: true, defaultDir: "asc" },
-  { key: "delta_pct", label: "vs 7d", numeric: true, defaultDir: "asc" },
-  { key: "best_buy_pct", label: "Best Buy", numeric: true, defaultDir: "asc" }, // deepest discount first
-  { key: "best_sell_pct", label: "Best Sell", numeric: true, defaultDir: "desc" }, // highest premium first
-  { key: "supply", label: "Supply", numeric: true, defaultDir: "desc" },
-  { key: "sold_low_day", label: "Sold/day", numeric: true, defaultDir: "desc" },
-  { key: "dos", label: "DoS", numeric: true, defaultDir: "asc" },
-  { key: "relist_noise", label: "Relist", numeric: true, defaultDir: "asc" },
-  { key: "demand_conf", label: "Demand", numeric: true, defaultDir: "desc" },
-];
+const COLUMNS: ColumnDef[] = TABLE_SORT_KEYS.map((key) => ({
+  key,
+  label: SORT_LABELS[key],
+  numeric: key !== "name",
+  defaultDir: DEFAULT_SORT_DIR[key],
+}));
 
-const SORT_LABELS: Record<CatalogSortKey, string> = Object.fromEntries(
-  COLUMNS.map((c) => [c.key, c.label]),
-) as Record<CatalogSortKey, string>;
-
-// Keep browser query & page across `/` <-> `/item/:id` navigation in this session.
+// The view a visitor left behind when they open an item, used when they come back to the bare `/` (a URL
+// that carries Market keys always wins — the URL is the shareable source of truth).
 let savedQuery: CatalogQuery = { ...DEFAULT_CATALOG_QUERY };
 let savedPage = 1;
 
@@ -90,6 +90,8 @@ function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** A Best Buy / Best Sell cell: the 3-hour window on the viewer's clock plus its delta vs the 7d median, or `—`. */
 function TimingCell({ hour, pct, side, windowLabels }: { hour: number | null; pct: number | null; side: "buy" | "sell"; windowLabels: readonly string[] }) {
   const label = hour !== null && Number.isInteger(hour) ? windowLabels[hour] : undefined;
@@ -103,11 +105,14 @@ function TimingCell({ hour, pct, side, windowLabels }: { hour: number | null; pc
 }
 
 export function Market() {
-  const { navigate } = useRouter();
+  const { search, navigate } = useRouter();
   const [items, setItems] = useState<CatalogItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState<CatalogQuery>(() => savedQuery);
-  const [page, setPage] = useState<number>(() => savedPage);
+  // On mount the URL wins when it carries Market keys; the bare `/` reopens the view this session left.
+  const [initial] = useState(() => parseMarketQuery(search));
+  const [query, setQuery] = useState<CatalogQuery>(() => initial?.query ?? savedQuery);
+  const [page, setPage] = useState<number>(() => initial?.page ?? savedPage);
+  const [starredIds, setStarredIds] = useState<ReadonlySet<number>>(() => new Set(readStarred()));
   const [reloadTick, setReloadTick] = useState(0);
   // The 24 possible windows on the viewer's clock; the zone does not change while the page is open.
   const { windowLabels, zone } = useMemo(() => {
@@ -120,11 +125,8 @@ export function Market() {
 
   useEffect(() => {
     savedQuery = query;
-  }, [query]);
-
-  useEffect(() => {
     savedPage = page;
-  }, [page]);
+  }, [query, page]);
 
   useEffect(() => {
     let alive = true;
@@ -142,42 +144,81 @@ export function Market() {
     };
   }, [reloadTick]);
 
-  const filtered = useMemo(() => (items ? filterAndSortCatalog(items, query) : []), [items, query]);
+  // URL ⇄ state. A `search` that changed since the last run is an external navigation (Back, a link):
+  // the URL wins. Otherwise the state changed locally and is mirrored into the URL with replaceState, so
+  // `/` stays clean and a copied URL reopens the same view.
+  const lastSearch = useRef(search);
+  useEffect(() => {
+    const searchChanged = lastSearch.current !== search;
+    lastSearch.current = search;
+    if (searchChanged) {
+      const target = parseMarketQuery(search) ?? { query: DEFAULT_CATALOG_QUERY, page: 1 };
+      if (marketSearch(target) !== marketSearch({ query, page })) {
+        setQuery(target.query);
+        setPage(target.page);
+        return;
+      }
+    }
+    // State in sync with the URL's meaning: rewrite it to the canonical form whenever the raw query differs
+    // (a bare `/` after returning from an item, or a hand-edited URL with stray or unknown parameters).
+    const canonical = marketSearch({ query, page });
+    if (canonical !== search) navigate(canonical || "/", { replace: true });
+  }, [search, query, page, navigate]);
+
+  const nowUtcHour = new Date().getUTCHours();
+  const filtered = useMemo(
+    () => (items ? filterAndSortCatalog(items, query, { starredIds, nowUtcHour }) : []),
+    [items, query, starredIds, nowUtcHour],
+  );
+  // A shared page number past the end (the catalog shrank) settles on the last page once the catalog is in.
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  useEffect(() => {
+    if (items && page > totalPages) setPage(totalPages);
+  }, [items, page, totalPages]);
+
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * PAGE_SIZE;
   const visibleRows = useMemo(
     () => filtered.slice(pageStart, pageStart + PAGE_SIZE),
     [filtered, pageStart],
   );
+  const activePreset = presetById(query.preset);
 
-  const updateQuery = (patch: Partial<CatalogQuery>) => {
-    setQuery((prev) => ({ ...prev, ...patch }));
+  /** A manual filter edit: it leaves the preset view (the highlight goes; the view itself stays put). */
+  const updateQuery = (patch: Partial<CatalogQuery>, { keepsPreset = false } = {}) => {
+    setQuery((prev) => ({ ...(keepsPreset ? prev : applyPreset(prev, null)), ...patch }));
     setPage(1);
   };
 
   const toggleSort = (col: ColumnDef) => {
     setQuery((prev) =>
       prev.sortBy === col.key
-        ? { ...prev, sortDir: prev.sortDir === "asc" ? "desc" : "asc" }
-        : { ...prev, sortBy: col.key, sortDir: col.defaultDir },
+        ? { ...applyPreset(prev, null), sortDir: prev.sortDir === "asc" ? "desc" : "asc" }
+        : { ...applyPreset(prev, null), sortBy: col.key, sortDir: col.defaultDir },
     );
     setPage(1);
   };
+
+  const togglePreset = (id: CatalogPreset) => {
+    // Clicking the active preset switches it off: the demand gate and ranking it set go back to the defaults.
+    setQuery((prev) => (prev.preset === id ? clearPreset(prev) : applyPreset(prev, id)));
+    setPage(1);
+  };
+
+  const toggleStar = (itemId: number) => setStarredIds(new Set(toggleStarred(itemId)));
 
   const hasNonDefaultFilters =
     query.search !== "" ||
     query.kind !== DEFAULT_CATALOG_QUERY.kind ||
     query.demand !== DEFAULT_CATALOG_QUERY.demand ||
     query.quality !== DEFAULT_CATALOG_QUERY.quality ||
-    query.hideRandomSuffix !== DEFAULT_CATALOG_QUERY.hideRandomSuffix;
+    query.hideRandomSuffix !== DEFAULT_CATALOG_QUERY.hideRandomSuffix ||
+    query.starred ||
+    query.preset !== null ||
+    !TABLE_SORT_KEYS.includes(query.sortBy);
 
   const resetFilters = () => {
-    setQuery((prev) => ({
-      ...DEFAULT_CATALOG_QUERY,
-      sortBy: prev.sortBy,
-      sortDir: prev.sortDir,
-    }));
+    setQuery(resetCatalogFilters);
     setPage(1);
   };
 
@@ -215,7 +256,9 @@ export function Market() {
     );
   }
 
+  const iconBaseUrl = catalogIconBaseUrl();
   const rangeEnd = Math.min(pageStart + visibleRows.length, filtered.length);
+  const emptyBody = query.starred && starredIds.size === 0 ? "no-starred" : query.starred ? "starred-no-match" : activePreset ? "preset" : "none";
 
   return (
     <div className="mkt-stack">
@@ -233,19 +276,42 @@ export function Market() {
               aria-label="Search items by name or ID"
               placeholder="Search by item name or ID (e.g. Black Lotus, 12359)…"
               value={query.search}
-              onChange={(e) => updateQuery({ search: e.target.value })}
+              onChange={(e) => updateQuery({ search: e.target.value }, { keepsPreset: true })}
             />
             {query.search && (
               <button
                 type="button"
                 className="mkt-search-clear"
                 aria-label="Clear search"
-                onClick={() => updateQuery({ search: "" })}
+                onClick={() => updateQuery({ search: "" }, { keepsPreset: true })}
               >
                 ×
               </button>
             )}
           </div>
+        </div>
+
+        <div className="mkt-presets" role="group" aria-label="Preset views">
+          {CATALOG_PRESETS.map((preset) => {
+            const active = query.preset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`mkt-preset-btn${active ? " mkt-preset-active" : ""}`}
+                aria-pressed={active}
+                title={`${preset.hint}${active ? " — click again to clear" : ""}`}
+                onClick={() => togglePreset(preset.id)}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+          {activePreset && (
+            <p className="mkt-preset-hint muted" role="status">
+              {capitalize(activePreset.hint)} · click it again to clear.
+            </p>
+          )}
         </div>
 
         <div className="mkt-filters">
@@ -300,6 +366,17 @@ export function Market() {
             <span>Hide random-suffix greens</span>
           </label>
 
+          <button
+            type="button"
+            className={`mkt-starred-chip${query.starred ? " mkt-starred-on" : ""}`}
+            aria-pressed={query.starred}
+            title="Only the items starred in this browser (no login needed)"
+            onClick={() => updateQuery({ starred: !query.starred }, { keepsPreset: true })}
+          >
+            <span aria-hidden="true">★</span> Starred
+            <span className="num mkt-starred-count">{starredIds.size.toLocaleString()}</span>
+          </button>
+
           {hasNonDefaultFilters && (
             <button type="button" className="btn mkt-reset-btn" onClick={resetFilters}>
               Reset filters
@@ -328,8 +405,30 @@ export function Market() {
       <section className="mkt-table-card">
         {visibleRows.length === 0 ? (
           <div className="mkt-state">
-            <p className="muted">No items match your current search and filters.</p>
-            {hasNonDefaultFilters && (
+            {emptyBody === "no-starred" ? (
+              <>
+                <p className="muted">
+                  No starred items yet. Tap <span aria-hidden="true">☆</span> on any row to keep it here — stars live in
+                  this browser, no login needed.
+                </p>
+                <button type="button" className="btn" onClick={() => updateQuery({ starred: false }, { keepsPreset: true })}>
+                  Show all items
+                </button>
+              </>
+            ) : emptyBody === "starred-no-match" ? (
+              <p className="muted">
+                None of your {starredIds.size.toLocaleString()} starred item{starredIds.size === 1 ? "" : "s"} match the
+                current search and filters.
+              </p>
+            ) : emptyBody === "preset" && activePreset ? (
+              <>
+                <p>No {activePreset.label} right now.</p>
+                <p className="muted">This view lists {activePreset.hint}.</p>
+              </>
+            ) : (
+              <p className="muted">No items match your current search and filters.</p>
+            )}
+            {hasNonDefaultFilters && emptyBody !== "no-starred" && (
               <button type="button" className="btn" onClick={resetFilters}>
                 Reset filters
               </button>
@@ -341,6 +440,7 @@ export function Market() {
               <table className="mkt-table">
                 <thead>
                   <tr>
+                    <th className="mkt-star-col" scope="col" aria-label="Starred" />
                     {COLUMNS.map((col) => {
                       const active = query.sortBy === col.key;
                       return (
@@ -366,20 +466,39 @@ export function Market() {
                   {visibleRows.map((item) => {
                     const kind = itemKind(item);
                     const pct = deltaPct(item);
+                    const name = itemDisplayName(item);
+                    const verdict = verdictForItem(item);
                     const minLooksBait = item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
                     return (
                       <tr key={item.item_id} onClick={(e) => handleRowClick(e, item.item_id)}>
+                        <td className="mkt-star-col">
+                          <StarButton itemId={item.item_id} name={name} starred={starredIds.has(item.item_id)} onToggle={toggleStar} />
+                        </td>
                         <td>
                           <div className="mkt-item-cell">
+                            <ItemIcon icon={item.icon} quality={item.quality} iconBaseUrl={iconBaseUrl} />
                             <span className={`mkt-badge mkt-kind-${kind}`}>{kind}</span>
                             <Link
                               to={`/item/${item.item_id}`}
                               className={`mkt-item-link ${qualityClass(item.quality)}`}
                             >
-                              {itemDisplayName(item)}
+                              {name}
                             </Link>
                             <span className="mkt-item-id">#{item.item_id}</span>
                           </div>
+                        </td>
+                        <td>
+                          <span
+                            title={
+                              verdict
+                                ? describeVerdict(verdict, effectivePrice(item), item.median_7d, item.sell_price, item.median_24h)
+                                : verdictPct(effectivePrice(item), item.median_7d) === null
+                                  ? "No verdict: no live listing or no 7-day baseline"
+                                  : undefined
+                            }
+                          >
+                            <VerdictBadge verdict={verdict} />
+                          </span>
                         </td>
                         <td className="mkt-num">{item.low30 > 0 ? <Money copper={item.low30} /> : "—"}</td>
                         <td
