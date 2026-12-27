@@ -38,6 +38,8 @@ interface FilterBase {
   key: string;
   /** Chip text prefix, e.g. `Low30` in `Low30 ≤ 5g`. */
   label: string;
+  /** Shown under the control in the popover when the input needs a rule the cells don't spell out (the sign of a percent). */
+  hint?: string;
 }
 
 /** Money columns parse WoW money (`50s`, `2g 50s`, `10` gold); `integer` number columns reject decimals. */
@@ -50,6 +52,8 @@ export interface RangeFilterSpec<T> extends FilterBase {
 export interface TextFilterSpec<T> extends FilterBase {
   type: "text";
   value: (row: T) => string | null;
+  /** Placeholder for the box; defaults to `Search by name`. */
+  placeholder?: string;
 }
 
 export interface SelectFilterSpec<T> extends FilterBase {
@@ -67,6 +71,13 @@ export interface TimingFilterSpec<T> extends FilterBase {
 
 export type ColumnFilter<T> = RangeFilterSpec<T> | TextFilterSpec<T> | SelectFilterSpec<T> | TimingFilterSpec<T>;
 
+/** A filter that rides the URL — every kind but text (Market's item search is `q` in url.ts; Deals filters never leave the page). */
+export type EncodedFilter<T> = RangeFilterSpec<T> | SelectFilterSpec<T> | TimingFilterSpec<T>;
+
+export function isEncoded<T>(filter: ColumnFilter<T>): filter is EncodedFilter<T> {
+  return filter.type !== "text";
+}
+
 export type SortDir = "asc" | "desc";
 
 /** How a column sorts: its sort value (null last) and the direction of the first click (ascending unless `desc`). */
@@ -82,6 +93,9 @@ export interface Column<T, K extends string = string> {
   /** The header hover explanation (the WoW-style tooltip). */
   hint?: string;
   numeric?: boolean; // right-aligned
+  /** The table's primary column (the item name): never hidden, and never resized below `minWidth`. */
+  primary?: boolean;
+  minWidth?: number;
   sort?: ColumnSort<T>;
   filters?: readonly ColumnFilter<T>[];
 }
@@ -230,6 +244,9 @@ export function withoutFilter(state: FilterState, key: string): FilterState {
   return rest;
 }
 
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/; // what a bound may print as: never `1e-7`
+const COPPER = /^\d+$/;
+
 /**
  * Parses one typed bound: WoW money for money columns, a plain (optionally integer) number otherwise;
  * decimals round to whole copper / whole numbers. Blank = unbounded; anything unparseable is an error.
@@ -241,9 +258,12 @@ export function parseBoundInput(filter: BoundSpec, text: string): { value: numbe
     const copper = parseMoneyInput(raw);
     return copper === null ? { value: null, error: "Enter WoW money, e.g. 50s, 2g 50s, or 10 for 10g." } : { value: copper, error: null };
   }
-  if (!/^-?\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) return { value: null, error: "Enter a number." };
+  if (!PLAIN_NUMBER.test(raw) || !Number.isFinite(Number(raw))) return { value: null, error: "Enter a number." };
   const value = Number(raw);
   if (filter.integer && !Number.isInteger(value)) return { value: null, error: "Enter a whole number." };
+  if (filter.integer && !Number.isSafeInteger(value)) return { value: null, error: "That number is too large." }; // past 2^53 it would silently round
+  // A value that only prints as `1e-7` could never be read back from the URL or reopen in the input.
+  if (!PLAIN_NUMBER.test(String(value))) return { value: null, error: Math.abs(value) >= 1 ? "That number is too large." : "That number is too small." };
   return { value, error: null };
 }
 
@@ -253,11 +273,10 @@ export function boundInputText(filter: BoundSpec, value: number | null): string 
   return filter.type === "money" ? formatMoney(value) : String(value);
 }
 
-/** Every URL parameter a filter can own. */
-export function filterParamKeys(filter: ColumnFilter<never>): string[] {
+/** Every URL parameter a filter can own (none for a text filter — it is never mirrored). */
+export function filterParamKeys(filter: EncodedFilter<never>): string[] {
   switch (filter.type) {
     case "select":
-    case "text":
       return [filter.key];
     case "timing":
       return [`${filter.key}_now`, `${filter.key}_has`, ...("pct" in filter ? [`${filter.key}_min`, `${filter.key}_max`] : [])];
@@ -266,16 +285,13 @@ export function filterParamKeys(filter: ColumnFilter<never>): string[] {
   }
 }
 
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
-const COPPER = /^\d+$/;
-
 function readBound(params: URLSearchParams, key: string, filter: ColumnFilter<never>): number | null {
   const raw = params.get(key);
   if (raw === null) return null;
   if (filter.type === "money") return COPPER.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
   if (!PLAIN_NUMBER.test(raw)) return null;
   const value = Number(raw);
-  if (!Number.isFinite(value)) return null;
+  if (!Number.isFinite(value) || !PLAIN_NUMBER.test(String(value))) return null; // `1e-7` in the URL is junk
   return filter.type !== "number" || !filter.integer || Number.isSafeInteger(value) ? value : null; // an integer past 2^53 would silently round
 }
 
@@ -292,15 +308,10 @@ function readRange(params: URLSearchParams, filter: ColumnFilter<never>, timing?
  * numbers, options that do not exist, and flags other than `1` are ignored, and a filter that decodes to
  * nothing is left out.
  */
-export function parseFilterState(params: URLSearchParams, filters: readonly ColumnFilter<never>[]): FilterState {
+export function parseFilterState(params: URLSearchParams, filters: readonly EncodedFilter<never>[]): FilterState {
   const state: Record<string, FilterValue | undefined> = {};
   for (const filter of filters) {
     switch (filter.type) {
-      case "text": {
-        const raw = params.get(filter.key);
-        if (raw !== null && raw.trim()) state[filter.key] = raw;
-        break;
-      }
       case "select": {
         const picked = (params.get(filter.key) ?? "").split(",");
         const values = filter.options.map((option) => option.value).filter((value) => picked.includes(value));
@@ -322,7 +333,7 @@ export function parseFilterState(params: URLSearchParams, filters: readonly Colu
 }
 
 /** Writes every active filter value into `params` (canonical form: whole copper, plain numbers, comma-joined option values). */
-export function writeFilterState(params: URLSearchParams, filters: readonly ColumnFilter<never>[], state: FilterState): void {
+export function writeFilterState(params: URLSearchParams, filters: readonly EncodedFilter<never>[], state: FilterState): void {
   const put = (key: string, value: number | null | undefined) => {
     if (value !== null && value !== undefined) params.set(key, String(value));
   };
@@ -330,9 +341,6 @@ export function writeFilterState(params: URLSearchParams, filters: readonly Colu
     const value = state[filter.key];
     if (!isActiveValue(value)) continue;
     switch (filter.type) {
-      case "text":
-        params.set(filter.key, (value as TextFilter).trim());
-        break;
       case "select":
         params.set(filter.key, filter.options.map((option) => option.value).filter((v) => (value as SelectFilter).includes(v)).join(",")); // canonical option order, whatever the click order
         break;

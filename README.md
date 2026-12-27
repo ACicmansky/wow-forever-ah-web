@@ -151,10 +151,12 @@ added to the header, so the table never grows. The control matches the column's 
 | Number (Supply, Sold/day, DoS, iLvl, Relist) | Min / Max; whole numbers only where the column counts | on **Apply** or Enter |
 | Percent (vs 7d, Discount, Margin) | Min / Max, negative allowed | on **Apply** or Enter |
 | Verdict, Profession, Reference (Vendor Floor / 7d Median) | checkboxes | at once |
-| Best Buy / Best Sell | **Active now** and **Has timing** toggles plus a % range | toggles at once, the range on **Apply** |
+| Best Buy / Best Sell | **Active now** and **Has timing** toggles, plus a % range where the column has one | toggles at once, the range on **Apply** |
 | Item / Craft | text | as you type |
+| Materials / Reagents | text — matches any material's or reagent's name or item ID | as you type |
 
 A bound with no price behind it (a dash in the cell) never matches, so `≤ 5g` really means priced under 5g.
+The Buy & Resell `Discount` bounds use the sign the cells show: `Max: -20` means at least 20 % off.
 Every active filter becomes a removable chip above the table (`Low30: ≤ 5g`, `Verdict: GREAT BUY, GOOD BUY`,
 `Best Sell: Active now · ≤ -10%`) with a **Clear all**; **Reset column** in the popover clears that one column
 and is disabled while it has nothing to reset. Escape or a click outside closes the popover and returns focus to
@@ -181,6 +183,21 @@ quality-colored name, `#id · kind`, the verdict sentence, Now / Min with a `bai
 medians with ±%, the vendor price, the best buy & sell windows, supply, sold/day, DoS, relist, and demand; on
 Deals the buy-at → reference → profit line, the disenchant breakdown, or the craft's material cost → sale with its
 top reagents.
+
+**Resizing, hiding columns, and the top scrollbar.** Every data column header has a resize handle on its right
+edge (`role="separator"`): drag it with the pointer, nudge it with ← → (Shift steps four times further), or
+double-click to reset — always clamped to 64–480 px (the Item / Craft column never under 160 px), and a press
+on the handle never sorts or opens the popover. The **Columns** button above each table opens a portaled
+popover with a checkbox per column; the primary column is locked on so a table can never become empty, the
+button reads `Columns (10/12)` while anything is hidden, and **Reset columns** clears both hidden columns and
+custom widths. Hidden columns and widths persist per table (Market, and each Deals board) under
+`faht_web_table_prefs_v1` in `localStorage` (`src/lib/tablePrefs.ts`; storage that throws falls back to
+session memory). A hidden column keeps filtering — its chip stays above the table, so rows never vanish without
+a reason on screen. When a table is wider than its container, a thin horizontal scrollbar appears directly
+above it and stays in step with the table both ways (`TopScrollbar`, re-measured with a `ResizeObserver`,
+focusable for the keyboard, hidden while the table fits), so nobody scrolls a hundred rows down to pan sideways.
+With no matching rows the header row stays mounted (Market's message sits in the table body, like Deals'), so
+an open popover never disappears mid-edit.
 
 ## Best Time to Buy & Sell
 
@@ -252,7 +269,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), floating placement, deals columns, UI (SSR + happy-dom), router/API, money, mock API
+npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, UI (SSR + happy-dom), Market page (happy-dom), router/API, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -287,6 +304,7 @@ src/types/ah.ts                  schema_version 1 payload types + catalogItems()
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"; parseMoneyInput reads a filter bound as a person types it (5g, 2g 50s, 1.5g, plain number = gold)
 src/lib/columnFilters.ts         per-column filter engine: money / number / pct / timing / text / select specs, matching, null-last sorting, chip text, bound input parsing, Market URL codec (canonical keys)
 src/lib/floating.ts              placement for the anchored popover and the cursor-following tooltip: clamp + flip inside the viewport (pure geometry)
+src/lib/tablePrefs.ts            per-table column preferences (hidden columns, custom widths) in localStorage `faht_web_table_prefs_v1`, fail-safe with session-memory fallback
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
 src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
@@ -302,7 +320,7 @@ src/components/Money.tsx         copper as gold/silver/copper-tinted spans
 src/components/ItemIcon.tsx      Blizzard item icon with a quality-tinted frame; same-size placeholder when missing or failed
 src/components/StarButton.tsx    the browser-local star toggle (compact row button or labelled on Item Detail)
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
-src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel), ColumnFilterPopover, FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard
+src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel + resize handle), ColumnFilterPopover, ColumnsPicker (hide/show columns), TopScrollbar (synced scrollbar above a wide table), FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard, useAnchoredPanel (shared portaled-panel mechanics), useTablePrefs
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
 src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock

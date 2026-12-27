@@ -25,12 +25,12 @@ describe("formatDealPct", () => {
 });
 
 describe("Deals columns", () => {
-  test("every column sorts and (except the material breakdown) filters, with a hover hint", () => {
+  test("every column sorts and filters, with a hover hint", () => {
     for (const columns of [BUY_RESELL_COLUMNS, DISENCHANT_COLUMNS, craftsColumns(CRAFTS)] as readonly (readonly Column<any>[])[]) { // three row types, one loop
       for (const column of columns) {
         expect(column.sort, column.key).toBeTruthy();
         expect(column.hint, column.key).toBeTruthy();
-        if (column.key !== "mats") expect(column.filters?.length, column.key).toBeGreaterThanOrEqual(1);
+        expect(column.filters?.length, column.key).toBeGreaterThanOrEqual(1); // the breakdown columns narrow by material / reagent too
       }
       const keys = columns.flatMap((c) => c.filters ?? []).map((f) => f.key);
       expect(new Set(keys).size).toBe(keys.length);
@@ -61,9 +61,11 @@ describe("Buy & Resell: filtering and sorting", () => {
     expect(run({ ref_kind: ["vendor_floor"] })).toEqual([118]);
     expect(run({ ref_kind: ["median_7d"] })).toEqual([13468]);
     expect(run({ ref_kind: ["vendor_floor", "median_7d"] })).toEqual([13468, 118]); // either kind, in the rows' order
-    expect(run({ ref: { min: null, max: 150000 }, ref_kind: ["median_7d"] })).toEqual([13468]); // the 7d-median reference (120000) is under 15g; the AND of both // the Ref popover's two filters AND together
-    expect(run({ discount: { min: 20, max: null } })).toEqual([118]);
-    expect(run({ discount: { min: null, max: 20 } })).toEqual([13468]);
+    expect(run({ ref: { min: null, max: 150000 }, ref_kind: ["median_7d"] })).toEqual([13468]); // the 7d-median reference (120000) is under 15g — the Ref popover's two filters AND together
+    // The Discount cells read -12% and -33%, so the bounds use that sign: Max -20 = at least 20% off.
+    expect(run({ discount: { min: null, max: -20 } })).toEqual([118]);
+    expect(run({ discount: { min: -20, max: null } })).toEqual([13468]);
+    expect(run({ discount: { min: 1, max: null } })).toEqual([]); // no deal is priced above its reference
     expect(run({ profit: { min: 10000, max: null } })).toEqual([]);
     expect(run({ margin: { min: null, max: 10 } })).toEqual([13468]);
     expect(run({ demand: ["MED"] })).toEqual([118]);
@@ -109,6 +111,11 @@ describe("Disenchant Flips: filtering and sorting", () => {
     expect(run({ margin: { min: 50, max: null } })).toEqual([9375]);
     expect(run({ demand: ["HIGH"] })).toEqual([]);
     expect(run({ supply: { min: 2, max: null } })).toEqual([]);
+    // The Materials funnel matches a material's name or item ID, case-insensitively.
+    expect(run({ mats: "essence" })).toEqual([9375]);
+    expect(run({ mats: "14344" })).toEqual([9375]);
+    expect(run({ mats: "shard" })).toEqual([9375]);
+    expect(run({ mats: "elemental" })).toEqual([]);
     expect(filterRows([], DISENCHANT_COLUMNS, {}, { nowUtcHour: 12 })).toEqual([]);
   });
 
@@ -142,6 +149,11 @@ describe("Known Crafts: filtering and sorting", () => {
     expect(run({ sell: { activeNow: true, hasTiming: false, min: null, max: null } }, 17)).toEqual([12361, 15872]); // 15:00–18:00
     expect(run({ sell: { activeNow: true, hasTiming: false, min: null, max: null } }, 18)).toEqual([]);
     expect(run({ profession: ["Blacksmithing"], dos: { min: null, max: 0.5 }, sell: { activeNow: false, hasTiming: true, min: null, max: null } })).toEqual([15872]);
+    // The Reagents funnel matches any reagent's name or item ID: Thorium Bar (row 1) and Thorium Ore (row 2) both count.
+    expect(run({ mats: "crystal" })).toEqual([12361]);
+    expect(run({ mats: "12360" })).toEqual([15872]);
+    expect(run({ mats: "THORIUM" })).toEqual([12361, 15872]);
+    expect(run({ mats: "elemental" })).toEqual([]);
   });
 
   test("sorting by name, profession, costs, profit, demand, sales, or DoS", () => {

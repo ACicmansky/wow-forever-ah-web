@@ -2,11 +2,13 @@
  * The compact funnel beside a column label: it opens a small obsidian popover anchored to the header with a
  * data-typed control per filter spec — WoW money / number / percent bounds, checkboxes, timing toggles, text —
  * kept inside the viewport (rightmost columns align right). Checkboxes, toggles, and text filter at once;
- * typed bounds apply on Enter or Apply. Escape, a click outside, or a scroll closes it. The trigger lights up
- * antique gold with a dot while the column has an active filter.
+ * typed bounds apply on Enter or Apply. Escape, a click outside, a scroll of the page, or focus leaving closes
+ * it. The panel is portaled to `document.body`, past the sticky header's stacking context. The trigger lights
+ * up antique gold with a dot while the column has an active filter.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   boundInputText,
   isActiveValue,
@@ -20,7 +22,7 @@ import {
   type TimingFilter,
   type TimingFilterSpec,
 } from "../../lib/columnFilters";
-import { placePopover } from "../../lib/floating";
+import { useAnchoredPanel } from "./useAnchoredPanel";
 
 interface BoundsDraft {
   min: string;
@@ -38,6 +40,11 @@ const NO_TIMING: TimingFilter = { min: null, max: null, activeNow: false, hasTim
 /** Range and timing specs edit typed bounds (plus a timing spec's two toggles); text and select specs are instant. */
 function isBounds<T>(filter: ColumnFilter<T>): filter is RangeFilterSpec<T> | TimingFilterSpec<T> {
   return filter.type !== "text" && filter.type !== "select";
+}
+
+/** A spec with Min / Max inputs to type into — a timing spec without a `pct` field has only its two instant toggles. */
+function hasTypedBounds<T>(filter: ColumnFilter<T>): filter is RangeFilterSpec<T> | TimingFilterSpec<T> {
+  return isBounds(filter) && (filter.type !== "timing" || Boolean(filter.pct));
 }
 
 function initialDrafts(filters: readonly ColumnFilter<never>[], values: Readonly<Record<string, FilterValue | undefined>>): Drafts {
@@ -78,7 +85,7 @@ export function FilterControl<T>({ filter, value, draft, onDraft, onCommit, pars
             className="mkt-pop-input"
             name={`filter-${filter.key}`}
             value={text}
-            placeholder="Search by name"
+            placeholder={filter.placeholder ?? "Search by name"}
             autoComplete="off"
             onChange={(event) => onCommit(filter.key, event.target.value)}
           />
@@ -170,7 +177,7 @@ function BoundInput({
       <input
         id={id}
         type="text"
-        inputMode={filter.type === "money" || (filter.type === "number" && filter.integer) ? "numeric" : "decimal"}
+        inputMode={filter.type === "number" ? (filter.integer ? "numeric" : "decimal") : undefined} // money needs letters (50s, 2g), percents need a minus: the full keyboard
         className={`mkt-pop-input${parsed.error ? " mkt-pop-invalid" : ""}`}
         value={text}
         placeholder={filter.type === "money" ? "e.g. 2g 50s" : filter.type === "pct" ? "%" : "0"}
@@ -201,14 +208,12 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [style, setStyle] = useState<CSSProperties | null>(null);
   const [drafts, setDrafts] = useState<Drafts>({});
   const active = filters.some((filter) => isActiveValue(values[filter.key]));
 
   const commit = (key: string, value: FilterValue | undefined) => onChange(key, isActiveValue(value) ? value : undefined);
   const close = (restoreFocus = false) => {
     setOpen(false);
-    setStyle(null);
     if (restoreFocus) triggerRef.current?.focus();
   };
   const openPanel = () => {
@@ -216,36 +221,15 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
     setOpen(true);
   };
 
-  // Anchored below the trigger, re-measured after every render so validation lines keep it inside the viewport.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const anchor = rootRef.current?.getBoundingClientRect();
-    const panel = panelRef.current?.getBoundingClientRect();
-    if (!anchor || !panel) return;
-    const next = placePopover(anchor, { width: panel.width, height: panel.height }, { width: window.innerWidth, height: window.innerHeight });
-    setStyle((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
-  });
+  // Anchored, clamped, and closed by the shared panel mechanics; Escape inside the panel is handled below.
+  const style = useAnchoredPanel({ open, anchorRef: rootRef, panelRef, onClose: close });
 
+  // Focus the first field so the keyboard lands inside the dialog — without scrolling the page (which would close it).
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node | null)) close();
-    };
-    const onScroll = () => close();
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("scroll", onScroll, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("scroll", onScroll, true);
-    };
+    if (open) panelRef.current?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
   }, [open]);
 
-  // Focus the first field so the keyboard lands inside the dialog.
-  useEffect(() => {
-    if (open) panelRef.current?.querySelector<HTMLElement>("input")?.focus();
-  }, [open]);
-
-  const parsedBounds = filters.filter(isBounds).map((filter) => {
+  const parsedBounds = filters.filter(hasTypedBounds).map((filter) => {
     const draft = drafts[filter.key];
     return { filter, min: parseBoundInput(filter, draft?.min ?? ""), max: parseBoundInput(filter, draft?.max ?? "") };
   });
@@ -303,7 +287,7 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
         </svg>
         {active && <span className="mkt-filter-dot" aria-hidden="true" />}
       </button>
-      {open && (
+      {open && typeof document !== "undefined" && createPortal(
         <div
           ref={panelRef}
           className="mkt-popover"
@@ -314,15 +298,17 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
           {filters.map((filter) => {
             const bounds = parsedBounds.find((p) => p.filter === filter);
             return (
-              <FilterControl
-                key={filter.key}
-                filter={filter}
-                value={values[filter.key]}
-                draft={drafts[filter.key]}
-                onDraft={onDraft}
-                onCommit={commit}
-                parsed={bounds ? { min: bounds.min, max: bounds.max } : { min: { value: null, error: null }, max: { value: null, error: null } }}
-              />
+              <Fragment key={filter.key}>
+                <FilterControl
+                  filter={filter}
+                  value={values[filter.key]}
+                  draft={drafts[filter.key]}
+                  onDraft={onDraft}
+                  onCommit={commit}
+                  parsed={bounds ? { min: bounds.min, max: bounds.max } : { min: { value: null, error: null }, max: { value: null, error: null } }}
+                />
+                {filter.hint && <p className="mkt-pop-hint">{filter.hint}</p>}
+              </Fragment>
             );
           })}
           {parsedBounds.some((p) => p.min.value !== null && p.max.value !== null && p.min.value > p.max.value) && (
@@ -338,7 +324,8 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );

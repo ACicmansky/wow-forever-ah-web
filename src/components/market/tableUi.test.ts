@@ -10,15 +10,19 @@ import { resolve } from "node:path";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { BuyResellDeal, CatalogItem, CraftDeal, DealsPayload, DisenchantDeal } from "../../types/ah";
 import { MARKET_COLUMNS } from "../../lib/market";
+import { PRIMARY_COL_MIN_WIDTH, TABLE_PREFS_KEY } from "../../lib/tablePrefs";
 import type { Column, ColumnFilter, FilterState } from "../../lib/columnFilters";
 import { BUY_RESELL_COLUMNS } from "../../lib/deals";
 import { ColumnHeader } from "./ColumnHeader";
 import { ColumnFilterPopover, FilterControl } from "./ColumnFilterPopover";
 import { FilterChips } from "./FilterChips";
 import { HoverTooltip } from "./ItemHoverTooltip";
+import { ColumnsPicker } from "./ColumnsPicker";
+import { TopScrollbar } from "./TopScrollbar";
+import { useTablePrefs } from "./useTablePrefs";
 import { BuyResellTooltipCard, CraftTooltipCard, DisenchantTooltipCard, ItemTooltipCard, itemSubtitle } from "./ItemTooltipCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,7 +89,7 @@ async function popover(filters: readonly ColumnFilter<any>[], values: FilterStat
   const onChange = vi.fn();
   const ui = await mount(h(ColumnFilterPopover, { label, filters, values, onChange }));
   const rerender = (next: FilterState) => ui.render(h(ColumnFilterPopover, { label, filters, values: next, onChange }));
-  return { ...ui, onChange, rerender, trigger: ui.container.querySelector("button.mkt-filter-btn")!, get panel() { return ui.container.querySelector("[role=dialog]"); } };
+  return { ...ui, onChange, rerender, trigger: ui.container.querySelector("button.mkt-filter-btn")!, get panel() { return document.querySelector("[role=dialog]"); } };
 }
 
 describe("ColumnFilterPopover", () => {
@@ -104,6 +108,17 @@ describe("ColumnFilterPopover", () => {
     expect(off.trigger.querySelector(".mkt-filter-dot")).not.toBeNull();
     expect(off.trigger.getAttribute("title")).toBe("Low30 filter active — edit or reset");
     await off.unmount();
+  });
+
+  test("a filter's own hint and placeholder spell out what the cells don't (the sign of a percent, an ID search)", async () => {
+    const discount: ColumnFilter<any> = { key: "discount", label: "Discount", type: "pct", value: () => -20, hint: "Negative like the cells: Max -20 means at least 20% off." };
+    const mats: ColumnFilter<any> = { key: "mats", label: "Materials", type: "text", value: () => "", placeholder: "Search by name or ID" };
+    const ui = await popover([discount, mats], {}, "Discount");
+    await click(ui.trigger);
+    expect([...ui.panel!.querySelectorAll(".mkt-pop-hint")].map((p) => p.textContent)).toEqual(["Negative like the cells: Max -20 means at least 20% off."]); // the money hint stays out of a percent filter
+    expect(ui.panel!.querySelector("input[placeholder='Search by name or ID']")).not.toBeNull();
+    expect(ui.panel!.querySelector("input[placeholder='Search by name']")).toBeNull();
+    await ui.unmount();
   });
 
   test("opens a dialog anchored to the header with the first field focused and the bounds as WoW money; Escape closes and returns focus", async () => {
@@ -261,7 +276,7 @@ describe("ColumnFilterPopover", () => {
     const onChange = vi.fn();
     const ui = await mount(h(ColumnFilterPopover, { label: "Item", filters: [col("name").filters![0]!], values: {}, onChange }));
     await click(ui.container.querySelector("button.mkt-filter-btn")!);
-    const input = ui.container.querySelector<HTMLInputElement>("input[type=text]")!;
+    const input = document.querySelector<HTMLInputElement>("input[type=text]")!; // portaled to the body
     await type(input, "  lotus ");
     expect(onChange).toHaveBeenLastCalledWith("search", "  lotus ");
     await type(input, "   ");
@@ -288,7 +303,7 @@ describe("ColumnHeader", () => {
     const label = th.querySelector("button.mkt-sort-btn")!;
     expect(label.textContent).toContain("DoS");
     expect(th.querySelector("button.mkt-filter-btn")!.getAttribute("aria-label")).toBe("Filter DoS");
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await click(label);
     expect(onToggle).toHaveBeenCalledTimes(1);
     await ui.render(h(ColumnHeader, { column, sort: { dir: "desc", onToggle } }));
@@ -297,23 +312,68 @@ describe("ColumnHeader", () => {
     await ui.render(h(ColumnHeader, { column, sort: { dir: "asc", onToggle } }));
     expect(label.textContent).toContain("↑");
     await mouse(label, "mouseenter", 100, 200);
-    const tip = ui.container.querySelector<HTMLElement>("[role=tooltip]")!;
+    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
     expect(tip.textContent).toBe(column.hint);
+    expect(ui.container.querySelector("[role=tooltip]")).toBeNull(); // portaled to the body: never inside the sort button's name
+    expect(tip.parentElement).toBe(document.body);
     expect(tip.className).not.toContain("mkt-tooltip-placing"); // measured, then positioned
     expect(tip.style.left).not.toBe("");
     await mouse(label, "mousemove", 110, 210);
     await mouse(label, "mouseleave");
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     // Keyboard focus inside the header shows it too; blur hides it.
     await fire(label, new window.FocusEvent("focusin", { bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).not.toBeNull();
+    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
     await fire(label, new window.FocusEvent("focusout", { bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
-    // A column without a sort spec renders a plain label; one without filters has no funnel.
-    await ui.render(h(ColumnHeader, { column: { key: "mats", label: "Materials" }, filters: [] }));
-    expect(ui.container.querySelector("button.mkt-sort-btn")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
+    // A column without filters has no funnel, and one without a hint shows no empty tooltip box.
+    await ui.render(h(ColumnHeader, { column: { key: "mats", label: "Materials" }, sort: { dir: null, onToggle: () => {} } }));
+    expect(ui.container.querySelector("button.mkt-sort-btn")).not.toBeNull();
     expect(ui.container.querySelector("button.mkt-filter-btn")).toBeNull();
+    await mouse(ui.container.querySelector("button.mkt-sort-btn")!, "mouseenter", 100, 200);
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await ui.unmount();
+  });
+
+  test("the panel is portaled past the header's stacking context; focus leaving closes it; its own scroll does not", async () => {
+    const ui = await popover([low30], {});
+    await click(ui.trigger);
+    expect(ui.panel).not.toBeNull();
+    expect(ui.panel!.closest("th")).toBeNull(); // no sticky header cell around it
+    expect(ui.panel!.parentElement).toBe(document.body);
+    // Tabbing out of the panel to the next header's funnel closes it — never two dialogs open.
+    await fire(document.body, new window.FocusEvent("focusin", { bubbles: true }));
+    expect(ui.panel).toBeNull();
+    await click(ui.trigger);
+    expect(ui.panel).not.toBeNull();
+    // The panel's own (capped-height) scroll keeps it open; the page scrolling closes it.
+    await fire(ui.panel!, new window.Event("scroll"));
+    expect(ui.panel).not.toBeNull();
+    await fire(window, new window.Event("scroll"));
+    expect(ui.panel).toBeNull();
+    await ui.unmount();
+  });
+
+  test("no Apply for a timing spec with only its two toggles; the money and percent keyboards keep their letters and minus", async () => {
+    const sell = BUY_RESELL_COLUMNS.find((c) => c.key === "best_sell_hour")!.filters!; // no % accessor
+    const ui = await popover(sell as readonly ColumnFilter<any>[], {}, "Best Sell");
+    await click(ui.trigger);
+    expect([...ui.panel!.querySelectorAll("label")].map((n) => n.textContent)).toEqual(["Active now", "Has timing"]);
+    expect(ui.panel!.querySelector(".mkt-popover-apply")).toBeNull(); // nothing typed, nothing to apply
+    expect(ui.panel!.querySelector(".mkt-popover-reset")).not.toBeNull();
+    await ui.unmount();
+    const money = await popover([low30], {});
+    await click(money.trigger);
+    expect([...money.panel!.querySelectorAll<HTMLInputElement>("input")].map((i) => i.inputMode)).toEqual(["", ""]); // `50s`, `2g 50s`
+    await money.unmount();
+    const counts = await popover([supply], {}, "Supply");
+    await click(counts.trigger);
+    expect(counts.panel!.querySelector<HTMLInputElement>("input")!.inputMode).toBe("numeric");
+    await counts.unmount();
+    const pcts = await popover([buy], {}, "Best Buy");
+    await click(pcts.trigger);
+    expect([...pcts.panel!.querySelectorAll<HTMLInputElement>("input[type=text]")].map((i) => i.inputMode)).toEqual(["", ""]); // `-15`
+    await pcts.unmount();
   });
 });
 
@@ -361,27 +421,27 @@ describe("HoverTooltip", () => {
   test("follows the mouse beside the cursor, clears on leave, Escape, blur, and scroll; never intercepts the pointer", async () => {
     const ui = await mount(h(HoverTooltip, { className: "mkt-item-cell", content, children: h("a", { href: "/item/1" }, "Black Lotus") }));
     const cell = ui.container.querySelector("div.mkt-item-cell")!;
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await mouse(cell, "mouseenter", 400, 300);
-    const tip = ui.container.querySelector<HTMLElement>("[role=tooltip]")!;
+    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
     expect(tip.textContent).toBe("Black Lotus card");
     expect(tip.className).not.toContain("mkt-tooltip-placing");
     expect(tip.style.position).not.toBe("fixed"); // fixed comes from the stylesheet; inline style only places it
     await mouse(cell, "mousemove", 410, 310);
-    expect(ui.container.querySelectorAll("[role=tooltip]")).toHaveLength(1);
+    expect(document.querySelectorAll("[role=tooltip]")).toHaveLength(1);
     await mouse(cell, "mouseleave");
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await mouse(cell, "mouseenter", 1400, 890);
-    expect(ui.container.querySelector("[role=tooltip]")).not.toBeNull();
+    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
     await fire(document, new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await fire(ui.container.querySelector("a")!, new window.FocusEvent("focusin", { bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).not.toBeNull();
+    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
     await fire(window, new window.Event("scroll"));
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await fire(ui.container.querySelector("a")!, new window.FocusEvent("focusin", { bubbles: true }));
     await fire(ui.container.querySelector("a")!, new window.FocusEvent("focusout", { bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await ui.unmount();
   });
 
@@ -390,7 +450,7 @@ describe("HoverTooltip", () => {
     const ui = await mount(h(HoverTooltip, { className: "mkt-item-cell", content, children: h("a", { href: "/item/1" }, "Black Lotus") }));
     await mouse(ui.container.querySelector("div")!, "mouseenter", 400, 300);
     await fire(ui.container.querySelector("a")!, new window.FocusEvent("focusin", { bubbles: true }));
-    expect(ui.container.querySelector("[role=tooltip]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")).toBeNull();
     await ui.unmount();
   });
 });
@@ -544,5 +604,185 @@ describe("tooltip cards", () => {
     expect(blank).toContain("0");
     expect(blank).toContain("—"); // DoS
     expect(blank).not.toContain("Reagents");
+  });
+});
+
+describe("column resizing", () => {
+  const header = async (key: string, onResize: ReturnType<typeof vi.fn>, width: number | null = 200) => {
+    const onToggle = vi.fn();
+    const ui = await mount(h(ColumnHeader, { column: col(key), sort: { dir: null, onToggle }, width, onResize: onResize as (key: string, width: number | null, min: number) => void }));
+    return { ...ui, onToggle, handle: ui.container.querySelector<HTMLElement>(".mkt-resize")!, th: ui.container.querySelector("th")! };
+  };
+  const pointer = (el: Element, type: string, x: number) =>
+    fire(el, new (window.PointerEvent ?? window.MouseEvent)(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 7 }));
+
+  test("the handle is a vertical separator with the width as its value, and the header wears the width", async () => {
+    const onResize = vi.fn();
+    const ui = await header("low30", onResize, 180);
+    expect(ui.handle.getAttribute("role")).toBe("separator");
+    expect(ui.handle.getAttribute("aria-orientation")).toBe("vertical");
+    expect(ui.handle.getAttribute("aria-label")).toBe("Resize Low30 column");
+    expect(ui.handle.getAttribute("aria-valuenow")).toBe("180");
+    expect(ui.handle.getAttribute("aria-valuemin")).toBe("64");
+    expect(ui.handle.getAttribute("aria-valuemax")).toBe("480");
+    expect(ui.container.querySelector(".mkt-sort-btn")).not.toBeNull(); // the sort stays where it was
+    await ui.render(h(ColumnHeader, { column: col("low30"), sort: { dir: null, onToggle: () => {} }, width: null, onResize }));
+    expect(ui.handle.getAttribute("aria-valuenow")).toBeNull();
+    expect(ui.handle.getAttribute("aria-valuetext")).toBe("default width");
+    await ui.unmount();
+  });
+
+  test("pointer drag resizes live, clamped to the bounds, and never sorts", async () => {
+    const onResize = vi.fn();
+    const ui = await header("low30", onResize, 200);
+    await pointer(ui.handle, "pointerdown", 100);
+    await pointer(ui.handle, "pointermove", 150);
+    expect(onResize).toHaveBeenLastCalledWith("low30", 250, 64);
+    await pointer(ui.handle, "pointermove", 5000); // far past the maximum
+    expect(onResize).toHaveBeenLastCalledWith("low30", 480, 64);
+    await pointer(ui.handle, "pointermove", -5000); // far under the minimum
+    expect(onResize).toHaveBeenLastCalledWith("low30", 64, 64);
+    await pointer(ui.handle, "pointerup", -5000);
+    await pointer(ui.handle, "pointermove", 300); // released: ignored
+    expect(onResize).toHaveBeenLastCalledWith("low30", 64, 64);
+    await click(ui.handle);
+    expect(ui.onToggle).not.toHaveBeenCalled(); // a press on the handle is not a sort
+    await ui.unmount();
+    // The primary column has a higher floor.
+    const item = await header("name", onResize, 200);
+    expect(item.handle.getAttribute("aria-valuemin")).toBe(String(PRIMARY_COL_MIN_WIDTH));
+    await pointer(item.handle, "pointerdown", 0);
+    await pointer(item.handle, "pointermove", -5000);
+    expect(onResize).toHaveBeenLastCalledWith("name", PRIMARY_COL_MIN_WIDTH, PRIMARY_COL_MIN_WIDTH);
+    await ui.unmount();
+    await item.unmount();
+  });
+
+  test("← → step the width (Shift steps further); double-click resets to the natural width", async () => {
+    const onResize = vi.fn();
+    const ui = await header("low30", onResize, 200);
+    await key(ui.handle, "ArrowRight");
+    expect(onResize).toHaveBeenLastCalledWith("low30", 216, 64);
+    await fire(ui.handle, new window.KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(onResize).toHaveBeenLastCalledWith("low30", 136, 64);
+    await fire(ui.handle, new window.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(onResize).toHaveBeenLastCalledWith("low30", null, 64);
+    expect(ui.onToggle).not.toHaveBeenCalled();
+    await ui.unmount();
+  });
+});
+
+describe("ColumnsPicker", () => {
+  const picker = async (prefs: { hidden: string[]; widths: Record<string, number> }) => {
+    const onToggle = vi.fn();
+    const onReset = vi.fn();
+    const ui = await mount(h(ColumnsPicker, { columns: MARKET_COLUMNS, prefs, onToggle, onReset }));
+    const rerender = (next: { hidden: string[]; widths: Record<string, number> }) =>
+      ui.render(h(ColumnsPicker, { columns: MARKET_COLUMNS, prefs: next, onToggle, onReset }));
+    return { ...ui, onToggle, onReset, rerender, button: ui.container.querySelector("button.mkt-columns-btn")!, get dialog() { return document.querySelector("[role=dialog]"); } };
+  };
+
+  test("lists every column with the primary one locked on; hiding one renames the button; reset clears and closes", async () => {
+    const ui = await picker({ hidden: [], widths: {} });
+    expect(ui.button.textContent).toBe("Columns");
+    expect(ui.button.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(ui.dialog).toBeNull();
+    await click(ui.button);
+    expect(ui.button.getAttribute("aria-expanded")).toBe("true");
+    const dialog = ui.dialog!;
+    expect(dialog.parentElement).toBe(document.body); // portaled past the toolbar
+    const boxes = [...dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes).toHaveLength(MARKET_COLUMNS.length);
+    const item = boxes.find((b) => b.closest("label")!.textContent!.includes("Item"))!;
+    expect([item.disabled, item.checked]).toEqual([true, true]); // the table can never become empty
+    await click(boxes.find((b) => b.closest("label")!.textContent!.includes("DoS"))!);
+    expect(ui.onToggle).toHaveBeenLastCalledWith("dos", false);
+    expect(dialog.querySelector<HTMLButtonElement>(".mkt-popover-reset")!.disabled).toBe(true); // nothing customized yet
+    await ui.rerender({ hidden: ["dos"], widths: {} });
+    expect(ui.button.textContent).toBe("Columns (11/12)");
+    expect(ui.dialog!.querySelector<HTMLButtonElement>(".mkt-popover-reset")!.disabled).toBe(false);
+    await click(dialog.querySelector(".mkt-popover-reset")!);
+    expect(ui.onReset).toHaveBeenCalledTimes(1);
+    expect(ui.dialog).toBeNull();
+    expect(document.activeElement).toBe(ui.button); // focus comes back to the trigger
+    await ui.unmount();
+  });
+
+  test("Escape and an outside press close it", async () => {
+    const ui = await picker({ hidden: [], widths: {} });
+    await click(ui.button);
+    expect(ui.dialog).not.toBeNull();
+    await key(document, "Escape");
+    expect(ui.dialog).toBeNull();
+    await click(ui.button);
+    await fire(document.body, new window.Event("pointerdown", { bubbles: true }));
+    expect(ui.dialog).toBeNull();
+    await ui.unmount();
+  });
+});
+
+describe("TopScrollbar", () => {
+  const metrics = { scrollWidth: 1506, clientWidth: 351 };
+  const left = new WeakMap<Element, number>();
+  beforeAll(() => {
+    Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => metrics.scrollWidth });
+    Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => metrics.clientWidth });
+  });
+
+  test("appears only while the table is wider than its container, and the two positions stay in step both ways", async () => {
+    const wrapRef = { current: null as HTMLElement | null };
+    const ui = await mount(h("div", null, h(TopScrollbar, { targetRef: wrapRef }), h("div", { className: "mkt-table-wrap", ref: wrapRef }, h("table"))));
+    const bar = ui.container.querySelector<HTMLElement>(".mkt-top-scroll")!;
+    const wrap = ui.container.querySelector<HTMLElement>(".mkt-table-wrap")!;
+    // happy-dom owns `scrollLeft` per element, so the two positions are tracked per instance here.
+    for (const el of [bar, wrap]) {
+      Object.defineProperty(el, "scrollLeft", { configurable: true, get: () => left.get(el) ?? 0, set: (value: number) => void left.set(el, value) });
+    }
+    expect(bar.hidden).toBe(false); // 1506 > 351
+    expect(bar.querySelector<HTMLElement>(".mkt-top-scroll-spacer")!.style.width).toBe("1506px");
+    expect(bar.getAttribute("role")).toBe("region");
+    left.set(wrap, 400);
+    await fire(wrap, new window.Event("scroll"));
+    expect(left.get(bar)).toBe(400); // the table scrolled → the bar follows
+    left.set(bar, 900);
+    await fire(bar, new window.Event("scroll"));
+    expect(left.get(wrap)).toBe(900); // the bar scrolled → the table follows
+    await ui.render(h("div", null)); // unmount the pair
+    // A table that fits hides the bar.
+    metrics.scrollWidth = 300;
+    const fits = await mount(h("div", null, h(TopScrollbar, { targetRef: wrapRef }), h("div", { className: "mkt-table-wrap", ref: wrapRef }, h("table"))));
+    expect(fits.container.querySelector<HTMLElement>(".mkt-top-scroll")!.hidden).toBe(true);
+    metrics.scrollWidth = 1506;
+    await fits.unmount();
+    await ui.unmount();
+  });
+});
+
+describe("useTablePrefs", () => {
+  test("persists per table as it changes and reads it back on the next mount", async () => {
+    window.localStorage.removeItem(TABLE_PREFS_KEY);
+    const Probe = ({ tableId }: { tableId: string }) => {
+      const { prefs, toggle, resize, reset } = useTablePrefs(tableId);
+      return h("button", { className: "probe", onClick: () => (prefs.hidden.length ? reset() : (toggle("dos"), resize("low30", 123))) }, `${prefs.hidden.join(",") || "none"} ${prefs.widths.low30 ?? 0}`);
+    };
+    const ui = await mount(h(Probe, { tableId: "market" }));
+    const button = ui.container.querySelector("button")!;
+    expect(button.textContent).toBe("none 0");
+    await click(button);
+    expect(button.textContent).toBe("dos 123");
+    expect(JSON.parse(window.localStorage.getItem(TABLE_PREFS_KEY)!)).toEqual({ market: { hidden: ["dos"], widths: { low30: 123 } } });
+    await ui.unmount();
+    const again = await mount(h(Probe, { tableId: "market" }));
+    expect(again.container.querySelector("button")!.textContent).toBe("dos 123"); // read back from storage
+    await click(again.container.querySelector("button")!); // reset
+    expect(again.container.querySelector("button")!.textContent).toBe("none 0");
+    expect(JSON.parse(window.localStorage.getItem(TABLE_PREFS_KEY)!)).toEqual({ market: { hidden: [], widths: {} } });
+    await again.unmount();
+    // Another table under the same component reloads its own preferences.
+    window.localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ "deals:crafts": { hidden: ["mats"], widths: {} } }));
+    const other = await mount(h(Probe, { tableId: "market" }));
+    await other.render(h(Probe, { tableId: "deals:crafts" }));
+    expect(other.container.querySelector("button")!.textContent).toBe("mats 0");
+    await other.unmount();
   });
 });

@@ -6,7 +6,7 @@ import { request } from "./api";
 import { catalogItems } from "../types/ah";
 import type { Bar, CatalogItem, CatalogPayload, DealsPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
 import { allFilters, isActiveValue, matchesFilter } from "./columnFilters";
-import type { Column, ColumnFilter, FilterState } from "./columnFilters";
+import type { Column, ColumnFilter, EncodedFilter, FilterState } from "./columnFilters";
 import { exactMedian, inUtcWindow } from "./timing";
 import { VERDICT_ORDER, effectivePrice, verdictForItem } from "./verdict";
 
@@ -265,7 +265,7 @@ const timing = (key: "best_buy_pct" | "best_sell_pct"): ColumnFilter<CatalogItem
  * neither lives in `CatalogQuery.columns`) plus a hover explanation.
  */
 export const MARKET_COLUMNS: readonly Column<CatalogItem, CatalogSortKey>[] = [
-  { key: "name", label: SORT_LABELS.name, hint: "Item name. Click to sort A→Z; the funnel narrows by name or ID — the same text as the search box.", filters: [{ key: "search", label: SORT_LABELS.name, type: "text", value: itemDisplayName }] },
+  { key: "name", label: SORT_LABELS.name, primary: true, hint: "Item name. Click to sort A→Z; the funnel narrows by name or ID — the same text as the search box.", filters: [{ key: "search", label: SORT_LABELS.name, type: "text", value: itemDisplayName }] },
   {
     key: "verdict",
     label: SORT_LABELS.verdict,
@@ -283,13 +283,13 @@ export const MARKET_COLUMNS: readonly Column<CatalogItem, CatalogSortKey>[] = [
   { key: "low30", label: SORT_LABELS.low30, hint: "Going price: the depth-weighted low of the live listings — less moved by a single cheap bait listing than Min.", numeric: true, filters: [money("low30")] },
   { key: "min_price", label: SORT_LABELS.min_price, hint: "Cheapest live buyout. Amber when it is over 25% below Low30 — a likely bait listing.", numeric: true, filters: [money("min_price")] },
   { key: "median_7d", label: SORT_LABELS.median_7d, hint: "Median price over the trailing 7 days: the baseline for vs 7d and the verdict.", numeric: true, filters: [{ ...money("median_7d"), key: "med7d" }] },
-  { key: "delta_pct", label: SORT_LABELS.delta_pct, hint: "Low30 vs the 7-day median: negative means cheaper than usual.", numeric: true, filters: [{ key: "vs7d", label: SORT_LABELS.delta_pct, type: "pct", value: deltaPct }] },
+  { key: "delta_pct", label: SORT_LABELS.delta_pct, hint: "Low30 vs the 7-day median: negative means cheaper than usual.", numeric: true, filters: [{ key: "vs7d", label: SORT_LABELS.delta_pct, type: "pct", value: deltaPct, hint: "Negative means cheaper than usual: Max -10 means at least 10% below the 7-day median." }] },
   { key: "best_buy_pct", label: SORT_LABELS.best_buy_pct, hint: "The 3-hour window (your local time) when this item is historically cheapest, with its typical discount vs the 7-day median.", numeric: true, filters: [timing("best_buy_pct")] },
   { key: "best_sell_pct", label: SORT_LABELS.best_sell_pct, hint: "The 3-hour window (your local time) when this item is historically dearest, with its typical premium vs the 7-day median.", numeric: true, filters: [timing("best_sell_pct")] },
   { key: "supply", label: SORT_LABELS.supply, hint: "Listings for sale right now.", numeric: true, filters: [number("supply", true)] },
   { key: "sold_low_day", label: SORT_LABELS.sold_low_day, hint: "Sales per day at the low price; 0 when unknown.", numeric: true, filters: [{ ...number("sold_low_day"), key: "sold" }] },
   { key: "dos", label: SORT_LABELS.dos, hint: "Days of supply: how long the current stock lasts at the recent sales rate. — without confident sales.", numeric: true, filters: [number("dos")] },
-  { key: "relist_noise", label: SORT_LABELS.relist_noise, hint: "Relist noise: relaisted quantity ÷ low-price sales. 2× and up suggests churny relisters rather than real demand.", numeric: true, filters: [{ ...number("relist_noise"), key: "relist" }] },
+  { key: "relist_noise", label: SORT_LABELS.relist_noise, hint: "Relist noise: relisted quantity ÷ low-price sales. 2× and up suggests churny relisters rather than real demand.", numeric: true, filters: [{ ...number("relist_noise"), key: "relist" }] },
   {
     key: "demand_conf",
     label: SORT_LABELS.demand_conf,
@@ -304,7 +304,10 @@ export const MARKET_COLUMNS: readonly Column<CatalogItem, CatalogSortKey>[] = [
  * box (`query.search`, matched in `filterAndSortCatalog`) and the Demand column's checkboxes are the
  * segmented bar (`query.demand`), so both stay out of `columns`.
  */
-export const MARKET_FILTERS: readonly ColumnFilter<CatalogItem>[] = allFilters(MARKET_COLUMNS).filter((filter) => filter.key !== "demand" && filter.key !== "search");
+/** The column filters mirrored in the URL: every Market filter but Demand (the `demand` param) and the Item search (`q`). */
+export const MARKET_FILTERS: readonly EncodedFilter<CatalogItem>[] = allFilters(MARKET_COLUMNS)
+  .filter((filter) => filter.key !== "demand" && filter.key !== "search")
+  .filter((filter): filter is EncodedFilter<CatalogItem> => filter.type !== "text");
 
 export interface AnalyzedTier {
   unitPrice: number;

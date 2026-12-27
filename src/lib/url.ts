@@ -8,6 +8,7 @@ import {
   CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
   DEFAULT_SORT_DIR,
+  DEMAND_CONFIDENCES,
   MARKET_FILTERS,
   SORT_LABELS,
   applyPreset,
@@ -79,9 +80,10 @@ export function marketSearch({ query, page }: MarketUrlState): string {
   if (query.search) params.set("q", query.search);
   if (query.kind !== "all") params.set("kind", query.kind);
   // A named demand gate keeps its short form (and is left out when it is the preset's own); any other
-  // checkbox combination is written as a comma-joined list.
+  // checkbox combination is written as a comma-joined list in rank order, so the URL is canonical whatever
+  // the checkbox order.
   const gate = demandGate(query.demand);
-  if (gate === null) params.set("demand", query.demand.join(","));
+  if (gate === null) params.set("demand", DEMAND_CONFIDENCES.filter((c) => query.demand.includes(c)).join(","));
   else if (gate !== "all" && gate !== preset?.demand) params.set("demand", gate);
   if (query.quality !== "all") params.set("quality", query.quality);
   if (!query.hideRandomSuffix) params.set("random", "0");

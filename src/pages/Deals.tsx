@@ -4,7 +4,7 @@
  * any column and filters per header (client-side, kept per tab), and the item cell carries the WoW hover
  * tooltip.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { activeChips, filterRows, sortRows, withoutFilter } from "../lib/columnFilters";
@@ -20,10 +20,13 @@ import type { BuyResellDeal, DealsPayload } from "../types/ah";
 import { ItemIcon } from "../components/ItemIcon";
 import { Money } from "../components/Money";
 import { ColumnHeader } from "../components/market/ColumnHeader";
+import { ColumnsPicker } from "../components/market/ColumnsPicker";
 import { FilterChips } from "../components/market/FilterChips";
 import { HoverTooltip } from "../components/market/ItemHoverTooltip";
 import { BuyResellTooltipCard, CraftTooltipCard, DisenchantTooltipCard } from "../components/market/ItemTooltipCard";
 import { SellWindow } from "../components/market/TimingCell";
+import { TopScrollbar } from "../components/market/TopScrollbar";
+import { useTablePrefs } from "../components/market/useTablePrefs";
 import { Link, useRouter } from "../lib/router";
 import "../styles/market.css";
 
@@ -171,6 +174,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "buy_resell" && payload.buy_resell.length > 0 && (
         <section className="mkt-table-card" aria-label="Buy & Resell deals">
           <DealsTable
+            tableId="deals:buy_resell"
             rows={payload.buy_resell}
             columns={BUY_RESELL_COLUMNS}
             rowKey={(deal) => String(deal.item_id)}
@@ -216,6 +220,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "disenchant" && payload.disenchant.length > 0 && (
         <section className="mkt-table-card" aria-label="Disenchant flips">
           <DealsTable
+            tableId="deals:disenchant"
             rows={payload.disenchant}
             columns={DISENCHANT_COLUMNS}
             rowKey={(deal) => String(deal.item_id)}
@@ -266,6 +271,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "crafts" && payload.crafts.length > 0 && (
         <section className="mkt-table-card" aria-label="Known crafts">
           <DealsTable
+            tableId="deals:crafts"
             rows={payload.crafts}
             columns={craftsColumns(payload.crafts)}
             rowKey={(deal) => `${deal.recipe_id}:${deal.output_item_id}`}
@@ -324,6 +330,8 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
 }
 
 interface DealsTableProps<T> {
+  /** The preferences key: hidden columns and custom widths persist per board. */
+  tableId: string;
   /** The board's rows; the table applies the column filters and the sort. */
   rows: readonly T[];
   columns: readonly Column<T>[];
@@ -337,20 +345,30 @@ interface DealsTableProps<T> {
   cells: Record<string, (row: T) => ReactNode>;
 }
 
-/** One board: the active filter chips, then a table whose every header sorts and filters. */
-function DealsTable<T>({ rows, columns, rowKey, sort, onSort, filters, onFilter, onClearFilters, cells }: DealsTableProps<T>) {
+/** One board: the chips, the Columns picker, a synced scrollbar, then a table whose every header sorts, filters, and resizes. */
+function DealsTable<T>({ tableId, rows, columns, rowKey, sort, onSort, filters, onFilter, onClearFilters, cells }: DealsTableProps<T>) {
   const shown = sortRows(filterRows(rows, columns, filters, { nowUtcHour: new Date().getUTCHours() }), columns, sort);
+  const { prefs, toggle, resize, reset } = useTablePrefs(tableId);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // A hidden column still filters (its chip stays); only its header and cells are left out.
+  const visible = columns.filter((column) => column.primary || !prefs.hidden.includes(column.key));
   return (
     <>
-      <FilterChips chips={activeChips(columns, filters)} onRemove={(key) => onFilter(key, undefined)} onClearAll={onClearFilters} />
-      <div className="mkt-table-wrap">
+      <div className="mkt-table-toolbar">
+        <FilterChips chips={activeChips(columns, filters)} onRemove={(key) => onFilter(key, undefined)} onClearAll={onClearFilters} />
+        <ColumnsPicker columns={columns} prefs={prefs} onToggle={toggle} onReset={reset} />
+      </div>
+      <TopScrollbar targetRef={wrapRef} />
+      <div className="mkt-table-wrap" ref={wrapRef}>
         <table className="mkt-table mkt-deals-table">
           <thead>
             <tr>
-              {columns.map((column) => (
+              {visible.map((column) => (
                 <ColumnHeader
                   key={column.key}
                   column={column}
+                  width={prefs.widths[column.key] ?? null}
+                  onResize={resize}
                   sort={{
                     dir: sort?.key === column.key ? sort.dir : null,
                     onToggle: () =>
@@ -369,16 +387,16 @@ function DealsTable<T>({ rows, columns, rowKey, sort, onSort, filters, onFilter,
           <tbody>
             {shown.length === 0 && (
               <tr>
-                <td colSpan={columns.length} className="muted mkt-deals-nomatch">
+                <td colSpan={visible.length} className="muted mkt-deals-nomatch">
                   None of the {rows.length.toLocaleString()} deals match your filters.
                 </td>
               </tr>
             )}
             {shown.map((row) => (
               <tr key={rowKey(row)}>
-                {columns.map((column) => (
-                  <td key={column.key} className={column.numeric ? "mkt-num" : undefined}>
-                    {cells[column.key]?.(row)}
+                {visible.map((column) => (
+                  <td key={column.key} className={[column.numeric ? "mkt-num" : undefined, prefs.widths[column.key] ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}>
+                    {prefs.widths[column.key] ? <div className="mkt-col-box" style={{ width: prefs.widths[column.key] }}>{cells[column.key]?.(row)}</div> : cells[column.key]?.(row)}
                   </td>
                 ))}
               </tr>

@@ -7,6 +7,7 @@ import {
   filterRows,
   inRange,
   isActiveValue,
+  isEncoded,
   matchesFilter,
   parseBoundInput,
   parseFilterState,
@@ -16,6 +17,7 @@ import {
   type Column,
   type ColumnFilter,
   type BoundSpec,
+  type EncodedFilter,
   type FilterState,
 } from "./columnFilters";
 
@@ -48,6 +50,12 @@ const spec = (key: string): ColumnFilter<Row> => COLUMNS.flatMap((c) => [...(c.f
 const bound = (key: string): BoundSpec => {
   const filter = spec(key);
   if (filter.type === "text" || filter.type === "select") throw new Error(`${key} is not a bound`);
+  return filter;
+};
+/** The URL codec takes only filters that ride the URL, so narrow a test column's filter to that. */
+const encoded = (key: string): EncodedFilter<Row> => {
+  const filter = spec(key);
+  if (filter.type === "text") throw new Error(`${key} is a text filter`);
   return filter;
 };
 const NOW = { nowUtcHour: 23 };
@@ -209,6 +217,11 @@ describe("parseBoundInput / boundInputText", () => {
     expect(parseBoundInput(bound("count"), "abc").error).toBe("Enter a number.");
     expect(parseBoundInput(bound("count"), "Infinity").error).toBe("Enter a number.");
     expect(parseBoundInput(bound("pct"), "-15%").error).toBe("Enter a number."); // a % sign never parses: the input must reopen bare
+    // An integer past 2^53 would silently round, and a value that only prints as `1e-7` could never be read back or reopened.
+    expect(parseBoundInput(bound("count"), "9007199254740993")).toEqual({ value: null, error: "That number is too large." });
+    expect(parseBoundInput(bound("count"), "1000000000000000000000").error).toBe("That number is too large.");
+    expect(parseBoundInput(bound("pct"), "0.0000001")).toEqual({ value: null, error: "That number is too small." });
+    expect(parseBoundInput(bound("pct"), "-0.0000001").error).toBe("That number is too small.");
   });
 
   test("existing bounds open in the input as text that parses straight back", () => {
@@ -220,11 +233,11 @@ describe("parseBoundInput / boundInputText", () => {
 });
 
 describe("URL codec", () => {
-  const FILTERS = COLUMNS.flatMap((c) => [...(c.filters ?? [])]);
+  // A text filter never rides the URL (Market's search is `q`), so the codec only ever sees the other kinds.
+  const FILTERS = COLUMNS.flatMap((c) => [...(c.filters ?? [])]).filter(isEncoded);
 
-  test("every filter type round-trips through query parameters in canonical form", () => {
+  test("every filter type but text round-trips through query parameters in canonical form", () => {
     const state: FilterState = {
-      q: "lotus",
       price: { min: 50000, max: 250000 },
       pct: { min: null, max: -15 },
       buy: { activeNow: true, hasTiming: true, min: -20, max: -10 },
@@ -236,30 +249,32 @@ describe("URL codec", () => {
     const params = new URLSearchParams();
     writeFilterState(params, FILTERS, state);
     expect(params.toString()).toBe(
-      "q=lotus&price_min=50000&price_max=250000&pct_max=-15&buy_now=1&buy_has=1&buy_min=-20&buy_max=-10&sell_now=1&kind=A%2CB&demand=HIGH%2CLOW&count_min=50", // picks in canonical option order
+      "price_min=50000&price_max=250000&pct_max=-15&buy_now=1&buy_has=1&buy_min=-20&buy_max=-10&sell_now=1&kind=A%2CB&demand=HIGH%2CLOW&count_min=50", // picks in canonical option order
     );
     expect(parseFilterState(params, FILTERS)).toEqual({ ...state, kind: ["A", "B"], demand: ["HIGH", "LOW"] });
     // Inactive and absent values write nothing.
     const empty = new URLSearchParams();
-    writeFilterState(empty, FILTERS, { price: { min: null, max: null }, q: "  ", kind: [], buy: { activeNow: false, hasTiming: false, min: null, max: null } });
+    writeFilterState(empty, FILTERS, { price: { min: null, max: null }, kind: [], buy: { activeNow: false, hasTiming: false, min: null, max: null } });
     expect(empty.toString()).toBe("");
   });
 
-  test("malformed parameters are ignored: junk numbers, unknown options, flags other than 1, decimals on integers", () => {
-    const params = new URLSearchParams("q=lotus&price_min=5g&price_max=1.5&pct_min=abc&pct_max=-15&buy_now=true&buy_has=1&buy_min=1e5&sell_now=1&kind=B,Z,A&demand=HIGH&count_min=2.5&count_max=9007199254740993&nope_min=5");
-    expect(parseFilterState(params, FILTERS)).toEqual({ q: "lotus", pct: { min: null, max: -15 }, buy: { activeNow: false, hasTiming: true, min: null, max: null }, sell: { activeNow: true, hasTiming: false, min: null, max: null }, kind: ["A", "B"], demand: ["HIGH"] }); // `B,Z,A` → the two that exist, in option order
+  test("malformed parameters are ignored: junk numbers, unknown options, flags other than 1, decimals on integers, values past 2^53 or too small to print", () => {
+    const params = new URLSearchParams("price_min=5g&price_max=1.5&pct_min=abc&pct_max=-15&buy_now=true&buy_has=1&buy_min=1e5&sell_now=1&kind=B,Z,A&demand=HIGH&count_min=2.5&count_max=9007199254740993&nope_min=5");
+    expect(parseFilterState(params, FILTERS)).toEqual({ pct: { min: null, max: -15 }, buy: { activeNow: false, hasTiming: true, min: null, max: null }, sell: { activeNow: true, hasTiming: false, min: null, max: null }, kind: ["A", "B"], demand: ["HIGH"] }); // `B,Z,A` → the two that exist, in option order
     // A filter that decodes to nothing is left out, and `0` is a real bound.
     expect(parseFilterState(new URLSearchParams("buy_now=0&buy_has=0&count_min=0"), FILTERS)).toEqual({ count: { min: 0, max: null } });
+    // A bound that only prints as `1e-7` could not be written back, so it is not read either.
+    expect(parseFilterState(new URLSearchParams("pct_min=0.0000001&pct_max=-0.0000001"), FILTERS)).toEqual({});
     expect(parseFilterState(new URLSearchParams(""), FILTERS)).toEqual({});
   });
 
-  test("the parameter keys a filter owns", () => {
-    expect(filterParamKeys(spec("price"))).toEqual(["price_min", "price_max"]);
-    expect(filterParamKeys(spec("pct"))).toEqual(["pct_min", "pct_max"]);
-    expect(filterParamKeys(spec("count"))).toEqual(["count_min", "count_max"]);
-    expect(filterParamKeys(spec("q"))).toEqual(["q"]);
-    expect(filterParamKeys(spec("kind"))).toEqual(["kind"]);
-    expect(filterParamKeys(spec("buy"))).toEqual(["buy_now", "buy_has", "buy_min", "buy_max"]);
-    expect(filterParamKeys(spec("sell"))).toEqual(["sell_now", "sell_has"]); // no % accessor → no bounds
+  test("the parameter keys a filter owns — and a text filter owns none", () => {
+    expect(FILTERS.map((filter) => filter.key)).not.toContain("q");
+    expect(filterParamKeys(encoded("price"))).toEqual(["price_min", "price_max"]);
+    expect(filterParamKeys(encoded("pct"))).toEqual(["pct_min", "pct_max"]);
+    expect(filterParamKeys(encoded("count"))).toEqual(["count_min", "count_max"]);
+    expect(filterParamKeys(encoded("kind"))).toEqual(["kind"]);
+    expect(filterParamKeys(encoded("buy"))).toEqual(["buy_now", "buy_has", "buy_min", "buy_max"]);
+    expect(filterParamKeys(encoded("sell"))).toEqual(["sell_now", "sell_has"]); // no % accessor → no bounds
   });
 });
