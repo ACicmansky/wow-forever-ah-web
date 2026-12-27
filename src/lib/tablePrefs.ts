@@ -40,19 +40,44 @@ function storageOrNull(): StorageLike | null {
   }
 }
 
+/** The minimum width of a column: primary columns stay wider so names remain readable. */
+export function colMinWidth(primary = false): number {
+  return primary ? PRIMARY_COL_MIN_WIDTH : MIN_COL_WIDTH;
+}
+
 /** Keeps a width inside the bounds; the primary (name) column has a higher floor so it stays readable. */
 export function clampColWidth(width: number, min = MIN_COL_WIDTH): number {
   if (!Number.isFinite(width)) return min;
   return Math.round(Math.min(MAX_COL_WIDTH, Math.max(min, width)));
 }
 
+/** A column's effective custom width clamped to its minimum, or null for its natural width. */
+export function colWidth(prefs: TablePrefs, key: string, primary = false): number | null {
+  if (!Object.prototype.hasOwnProperty.call(prefs.widths, key)) return null;
+  const stored = prefs.widths[key];
+  return stored === undefined ? null : clampColWidth(stored, colMinWidth(primary));
+}
+
+function isPlainObject(value: unknown): value is PrefsMap {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseMap(raw: string | null): PrefsMap {
+  if (raw === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function sanitize(raw: unknown): TablePrefs {
-  if (!raw || typeof raw !== "object") return NO_PREFS;
-  const record = raw as { hidden?: unknown; widths?: unknown };
-  const hidden = Array.isArray(record.hidden) ? [...new Set(record.hidden.filter((key): key is string => typeof key === "string"))] : [];
+  if (!isPlainObject(raw)) return NO_PREFS;
+  const hidden = Array.isArray(raw.hidden) ? [...new Set(raw.hidden.filter((key): key is string => typeof key === "string"))] : [];
   const widths: Record<string, number> = {};
-  if (record.widths && typeof record.widths === "object") {
-    for (const [key, value] of Object.entries(record.widths as Record<string, unknown>)) {
+  if (isPlainObject(raw.widths)) {
+    for (const [key, value] of Object.entries(raw.widths)) {
       if (typeof value === "number" && Number.isFinite(value)) widths[key] = clampColWidth(value);
     }
   }
@@ -66,8 +91,8 @@ export function readTablePrefs(tableId: string, storage: StorageLike | null = st
   try {
     const raw = storage.getItem(TABLE_PREFS_KEY);
     if (raw === null) return NO_PREFS; // an emptied storage stays empty — never resurrected from memory
-    const all = JSON.parse(raw) as PrefsMap;
-    return sanitize(all[tableId]);
+    const all = parseMap(raw);
+    return Object.prototype.hasOwnProperty.call(all, tableId) ? sanitize(all[tableId]) : NO_PREFS;
   } catch {
     return NO_PREFS;
   }
@@ -79,14 +104,14 @@ export function writeTablePrefs(tableId: string, prefs: TablePrefs, storage: Sto
   memory.set(tableId, clean);
   if (!storage) return;
   try {
-    const all: PrefsMap = (() => {
+    const raw = (() => {
       try {
-        const raw = storage.getItem(TABLE_PREFS_KEY);
-        return raw === null ? {} : (JSON.parse(raw) as PrefsMap);
+        return storage.getItem(TABLE_PREFS_KEY);
       } catch {
-        return {}; // one corrupt blob never blocks the next write
+        return null;
       }
     })();
+    const all = parseMap(raw);
     all[tableId] = clean;
     storage.setItem(TABLE_PREFS_KEY, JSON.stringify(all));
     refused.delete(tableId);

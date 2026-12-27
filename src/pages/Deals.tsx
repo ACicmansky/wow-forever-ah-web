@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { activeChips, filterRows, sortRows, withoutFilter } from "../lib/columnFilters";
 import type { Column, FilterState, FilterValue, SortState } from "../lib/columnFilters";
+import { colWidth } from "../lib/tablePrefs";
 import { BUY_RESELL_COLUMNS, DISENCHANT_COLUMNS, craftsColumns, formatDealPct } from "../lib/deals";
 import { catalogIconBaseUrl, fetchDeals, formatCompactDeltaPct, formatRate, itemDisplayName, qualityClass } from "../lib/market";
 import { localWindow, timeZoneLabel } from "../lib/timing";
@@ -329,12 +330,12 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
   );
 }
 
-interface DealsTableProps<T> {
+interface DealsTableProps<T, K extends string> {
   /** The preferences key: hidden columns and custom widths persist per board. */
   tableId: string;
   /** The board's rows; the table applies the column filters and the sort. */
   rows: readonly T[];
-  columns: readonly Column<T>[];
+  columns: readonly Column<T, K>[];
   rowKey: (row: T) => string;
   sort: SortState | null;
   onSort: (next: SortState) => void;
@@ -342,11 +343,11 @@ interface DealsTableProps<T> {
   onFilter: (key: string, value: FilterValue | undefined) => void;
   onClearFilters: () => void;
   /** One cell renderer per column key. */
-  cells: Record<string, (row: T) => ReactNode>;
+  cells: Record<K, (row: T) => ReactNode>;
 }
 
 /** One board: the chips, the Columns picker, a synced scrollbar, then a table whose every header sorts, filters, and resizes. */
-function DealsTable<T>({ tableId, rows, columns, rowKey, sort, onSort, filters, onFilter, onClearFilters, cells }: DealsTableProps<T>) {
+function DealsTable<T, K extends string>({ tableId, rows, columns, rowKey, sort, onSort, filters, onFilter, onClearFilters, cells }: DealsTableProps<T, K>) {
   const shown = sortRows(filterRows(rows, columns, filters, { nowUtcHour: new Date().getUTCHours() }), columns, sort);
   const { prefs, toggle, resize, reset } = useTablePrefs(tableId);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -367,7 +368,7 @@ function DealsTable<T>({ tableId, rows, columns, rowKey, sort, onSort, filters, 
                 <ColumnHeader
                   key={column.key}
                   column={column}
-                  width={prefs.widths[column.key] ?? null}
+                  width={colWidth(prefs, column.key, column.primary)}
                   onResize={resize}
                   sort={{
                     dir: sort?.key === column.key ? sort.dir : null,
@@ -394,11 +395,14 @@ function DealsTable<T>({ tableId, rows, columns, rowKey, sort, onSort, filters, 
             )}
             {shown.map((row) => (
               <tr key={rowKey(row)}>
-                {visible.map((column) => (
-                  <td key={column.key} className={[column.numeric ? "mkt-num" : undefined, prefs.widths[column.key] ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}>
-                    {prefs.widths[column.key] ? <div className="mkt-col-box" style={{ width: prefs.widths[column.key] }}>{cells[column.key]?.(row)}</div> : cells[column.key]?.(row)}
-                  </td>
-                ))}
+                {visible.map((column) => {
+                  const width = colWidth(prefs, column.key, column.primary);
+                  return (
+                    <td key={column.key} className={[column.numeric ? "mkt-num" : undefined, width !== null ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}>
+                      {width !== null ? <div className="mkt-col-box" style={{ width }}>{cells[column.key](row)}</div> : cells[column.key](row)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

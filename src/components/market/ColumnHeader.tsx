@@ -9,7 +9,7 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Column, FilterState, FilterValue, SortDir } from "../../lib/columnFilters";
-import { clampColWidth, COL_WIDTH_STEP, MAX_COL_WIDTH, MIN_COL_WIDTH, PRIMARY_COL_MIN_WIDTH } from "../../lib/tablePrefs";
+import { clampColWidth, COL_WIDTH_STEP, colMinWidth, MAX_COL_WIDTH } from "../../lib/tablePrefs";
 import { ColumnFilterPopover } from "./ColumnFilterPopover";
 import { useHoverTooltip } from "./ItemHoverTooltip";
 
@@ -31,13 +31,16 @@ export function ColumnHeader<T>({ column, sort, width, onResize, values = {}, on
   const thRef = useRef<HTMLTableCellElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const min = column.primary ? PRIMARY_COL_MIN_WIDTH : MIN_COL_WIDTH;
-  // The width a drag starts from: the stored one, or the cell's content width today (the header's box minus its padding).
+  const min = colMinWidth(column.primary);
+  const effectiveWidth = width != null ? clampColWidth(width, min) : null;
   const currentWidth = () => {
-    if (width) return width;
+    if (effectiveWidth !== null) return effectiveWidth;
     const cell = thRef.current;
     if (!cell) return min;
-    const style = getComputedStyle(cell);
+    const index = cell.parentElement ? [...cell.parentElement.children].indexOf(cell) : -1;
+    const bodyCell = index >= 0 ? (cell.closest("table")?.querySelector("tbody tr")?.children[index] as HTMLTableCellElement | undefined) : undefined;
+    const padCell = bodyCell?.tagName === "TD" && bodyCell.colSpan === 1 ? bodyCell : cell;
+    const style = getComputedStyle(padCell);
     return cell.getBoundingClientRect().width - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
   };
   const endDrag = (event: ReactPointerEvent<HTMLSpanElement>) => {
@@ -71,7 +74,15 @@ export function ColumnHeader<T>({ column, sort, width, onResize, values = {}, on
           {sort.dir && <span aria-hidden="true">{sort.dir === "asc" ? "↑" : "↓"}</span>}
         </button>
         {tooltip}
-        {filters.length > 0 && <ColumnFilterPopover label={column.label} filters={filters} values={values} onChange={onChange} />}
+        {filters.length > 0 && (
+          <ColumnFilterPopover
+            label={column.label}
+            filters={filters}
+            values={values}
+            onChange={onChange}
+            onResetWidth={effectiveWidth !== null && onResize ? () => onResize(column.key, null, min) : undefined}
+          />
+        )}
       </div>
       {onResize && (
         <span
@@ -81,11 +92,12 @@ export function ColumnHeader<T>({ column, sort, width, onResize, values = {}, on
           aria-label={`Resize ${column.label} column`}
           aria-valuemin={min}
           aria-valuemax={MAX_COL_WIDTH}
-          aria-valuenow={width ?? undefined}
-          aria-valuetext={width ? `${width}px` : "default width"}
+          aria-valuenow={effectiveWidth ?? undefined}
+          aria-valuetext={effectiveWidth !== null ? `${effectiveWidth}px` : "default width"}
           tabIndex={0}
           title="Drag to resize · double-click resets · ← → with the keyboard"
           onPointerDown={(event) => {
+            if (event.button !== 0) return;
             event.preventDefault(); // no text selection, no focus steal
             event.stopPropagation();
             drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: currentWidth() };

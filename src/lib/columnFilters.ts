@@ -93,9 +93,8 @@ export interface Column<T, K extends string = string> {
   /** The header hover explanation (the WoW-style tooltip). */
   hint?: string;
   numeric?: boolean; // right-aligned
-  /** The table's primary column (the item name): never hidden, and never resized below `minWidth`. */
+  /** The table's primary column (the item name): never hidden, and floored wider when resized. */
   primary?: boolean;
-  minWidth?: number;
   sort?: ColumnSort<T>;
   filters?: readonly ColumnFilter<T>[];
 }

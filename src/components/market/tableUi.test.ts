@@ -613,8 +613,8 @@ describe("column resizing", () => {
     const ui = await mount(h(ColumnHeader, { column: col(key), sort: { dir: null, onToggle }, width, onResize: onResize as (key: string, width: number | null, min: number) => void }));
     return { ...ui, onToggle, handle: ui.container.querySelector<HTMLElement>(".mkt-resize")!, th: ui.container.querySelector("th")! };
   };
-  const pointer = (el: Element, type: string, x: number) =>
-    fire(el, new (window.PointerEvent ?? window.MouseEvent)(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 7 }));
+  const pointer = (el: Element, type: string, x: number, button = 0) =>
+    fire(el, new (window.PointerEvent ?? window.MouseEvent)(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 7, button }));
 
   test("the handle is a vertical separator with the width as its value, and the header wears the width", async () => {
     const onResize = vi.fn();
@@ -629,6 +629,59 @@ describe("column resizing", () => {
     await ui.render(h(ColumnHeader, { column: col("low30"), sort: { dir: null, onToggle: () => {} }, width: null, onResize }));
     expect(ui.handle.getAttribute("aria-valuenow")).toBeNull();
     expect(ui.handle.getAttribute("aria-valuetext")).toBe("default width");
+    await ui.unmount();
+    const clampedPrimary = await header("name", onResize, 80);
+    expect(clampedPrimary.handle.getAttribute("aria-valuemin")).toBe(String(PRIMARY_COL_MIN_WIDTH));
+    expect(clampedPrimary.handle.getAttribute("aria-valuenow")).toBe(String(PRIMARY_COL_MIN_WIDTH));
+    expect(clampedPrimary.handle.getAttribute("aria-valuetext")).toBe(`${PRIMARY_COL_MIN_WIDTH}px`);
+    await clampedPrimary.unmount();
+  });
+
+  test("non-primary mouse buttons do not start a resize drag, and initial resize subtracts body cell padding", async () => {
+    const onResize = vi.fn();
+    const ui = await header("low30", onResize, 200);
+    await pointer(ui.handle, "pointerdown", 100, 2);
+    await pointer(ui.handle, "pointermove", 180, 2);
+    expect(onResize).not.toHaveBeenCalled();
+    await ui.unmount();
+
+    const table = await mount(
+      h(
+        "table",
+        null,
+        h("thead", null, h("tr", null, h(ColumnHeader, { column: col("low30"), sort: { dir: null, onToggle: () => {} }, width: null, onResize }))),
+        h("tbody", null, h("tr", null, h("td", { style: { paddingLeft: "8px", paddingRight: "8px" } }, "1g"))),
+      ),
+    );
+    const th = table.container.querySelector("th")!;
+    const handle = table.container.querySelector<HTMLElement>(".mkt-resize")!;
+    spies.push(vi.spyOn(th, "getBoundingClientRect").mockReturnValue({ width: 200, height: 32, top: 0, left: 0, right: 200, bottom: 32, x: 0, y: 0, toJSON: () => ({}) }));
+    await key(handle, "ArrowLeft");
+    expect(onResize).toHaveBeenLastCalledWith("low30", 168, 64);
+    await key(handle, "ArrowRight");
+    expect(onResize).toHaveBeenLastCalledWith("low30", 200, 64);
+    await table.unmount();
+  });
+
+  test("Reset column in the filter popover also resets a custom width without firing spurious filter edits", async () => {
+    const onResize = vi.fn();
+    const onChange = vi.fn();
+    const ui = await mount(h(ColumnHeader, { column: col("low30"), sort: { dir: null, onToggle: () => {} }, width: 180, onResize, values: {}, onChange }));
+    const funnel = ui.container.querySelector("button.mkt-filter-btn")!;
+    expect(funnel.className).not.toContain("mkt-filter-on");
+    await click(funnel);
+    const resetBtn = document.querySelector<HTMLButtonElement>(".mkt-popover-reset")!;
+    expect(resetBtn.disabled).toBe(false);
+    await click(resetBtn);
+    expect(onResize).toHaveBeenCalledWith("low30", null, 64);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+
+    await ui.render(h(ColumnHeader, { column: col("low30"), sort: { dir: null, onToggle: () => {} }, width: 180, onResize, values: { low30: { min: 1000, max: null } }, onChange }));
+    await click(funnel);
+    await click(document.querySelector<HTMLButtonElement>(".mkt-popover-reset")!);
+    expect(onChange).toHaveBeenCalledWith("low30", undefined);
+    expect(onResize).toHaveBeenLastCalledWith("low30", null, 64);
     await ui.unmount();
   });
 
@@ -708,12 +761,15 @@ describe("ColumnsPicker", () => {
     await ui.unmount();
   });
 
-  test("Escape and an outside press close it", async () => {
+  test("opening moves focus to the first enabled checkbox so keyboard users can tab and press Escape", async () => {
     const ui = await picker({ hidden: [], widths: {} });
     await click(ui.button);
-    expect(ui.dialog).not.toBeNull();
-    await key(document, "Escape");
+    const boxes = [...ui.dialog!.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes[0]!.disabled).toBe(true);
+    expect(document.activeElement).toBe(boxes[1]);
+    await key(document.activeElement!, "Escape");
     expect(ui.dialog).toBeNull();
+    expect(document.activeElement).toBe(ui.button);
     await click(ui.button);
     await fire(document.body, new window.Event("pointerdown", { bubbles: true }));
     expect(ui.dialog).toBeNull();
@@ -755,6 +811,67 @@ describe("TopScrollbar", () => {
     metrics.scrollWidth = 1506;
     await fits.unmount();
     await ui.unmount();
+  });
+
+  test("async scroll echoes never snap an actively scrolled bar or table backwards, and hidden-to-visible sync preserves scrollLeft", async () => {
+    const wrapRef = { current: null as HTMLElement | null };
+    const ui = await mount(h("div", null, h(TopScrollbar, { targetRef: wrapRef }), h("div", { className: "mkt-table-wrap", ref: wrapRef }, h("table"))));
+    const bar = ui.container.querySelector<HTMLElement>(".mkt-top-scroll")!;
+    const wrap = ui.container.querySelector<HTMLElement>(".mkt-table-wrap")!;
+    for (const el of [bar, wrap]) {
+      Object.defineProperty(el, "scrollLeft", { configurable: true, get: () => left.get(el) ?? 0, set: (value: number) => void left.set(el, value) });
+    }
+
+    // Rapid bar scroll (100 → 180) before wrap's queued echo for 100 fires.
+    left.set(bar, 100);
+    await fire(bar, new window.Event("scroll"));
+    expect(left.get(wrap)).toBe(100);
+    left.set(bar, 180);
+    await fire(wrap, new window.Event("scroll"));
+    expect(left.get(bar)).toBe(180);
+
+    // Symmetrically, rapid wrap scroll (200 → 280) before bar's queued echo for 200 fires.
+    left.set(wrap, 200);
+    await fire(wrap, new window.Event("scroll"));
+    expect(left.get(bar)).toBe(200);
+    left.set(wrap, 280);
+    await fire(bar, new window.Event("scroll"));
+    expect(left.get(wrap)).toBe(280);
+    await ui.unmount();
+
+    // When bar transitions from hidden to visible while wrap is already scrolled, bar syncs after layout commits.
+    let barPos = 0;
+    let wrapPos = 320;
+    let observedBar: HTMLElement | null = null;
+    const HiddenSync = () =>
+      h(
+        "div",
+        null,
+        h(TopScrollbar, { targetRef: wrapRef }),
+        h("div", {
+          className: "mkt-table-wrap",
+          ref: (node: HTMLElement | null) => {
+            wrapRef.current = node;
+            if (!node) return;
+            Object.defineProperty(node, "scrollLeft", { configurable: true, get: () => wrapPos, set: (v: number) => { wrapPos = v; } });
+            observedBar = node.parentElement?.querySelector<HTMLElement>(".mkt-top-scroll") ?? null;
+            if (observedBar) {
+              const b = observedBar;
+              Object.defineProperty(b, "scrollLeft", {
+                configurable: true,
+                get: () => barPos,
+                set: (v: number) => {
+                  barPos = b.hidden ? 0 : v;
+                },
+              });
+            }
+          },
+        }, h("table")),
+      );
+    const synced = await mount(h(HiddenSync));
+    expect(observedBar!.hidden).toBe(false);
+    expect(barPos).toBe(320);
+    await synced.unmount();
   });
 });
 

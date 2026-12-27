@@ -32,6 +32,7 @@ export function useAnchoredPanel({ open, anchorRef, panelRef, onClose }: Anchore
 
   useEffect(() => {
     if (!open) return;
+    panelRef.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
     const outside = (target: EventTarget | null) => !anchorRef.current?.contains(target as Node | null) && !panelRef.current?.contains(target as Node | null);
     const onPointerDown = (event: PointerEvent) => {
       if (outside(event.target)) closeRef.current(false);

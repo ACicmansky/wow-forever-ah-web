@@ -235,6 +235,7 @@
   display: flex;
   align-items: center;
   gap: 0.05rem;
+  padding-right: 0.5rem;
 }
 
 .mkt-th.mkt-num {

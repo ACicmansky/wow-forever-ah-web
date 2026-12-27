@@ -32,6 +32,7 @@ import {
 import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, DemandSet } from "../lib/market";
 import { activeChips, withoutFilter } from "../lib/columnFilters";
 import type { FilterValue } from "../lib/columnFilters";
+import { colWidth } from "../lib/tablePrefs";
 import type { CatalogItem, DemandConfidence } from "../types/ah";
 import { readStarred, toggleStarred } from "../lib/starred";
 import { localWindow, timeZoneLabel } from "../lib/timing";
@@ -431,7 +432,7 @@ export function Market() {
                     key={col.key}
                     column={col}
                     sort={{ dir: query.sortBy === col.key ? query.sortDir : null, onToggle: () => toggleSort(col.key) }}
-                    width={prefs.widths[col.key] ?? null}
+                    width={colWidth(prefs, col.key, col.primary)}
                     onResize={resize}
                     values={headerValues}
                     onChange={setColumnFilter}
@@ -484,7 +485,7 @@ export function Market() {
                     const verdict = verdictForItem(item);
                     const minLooksBait = item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
                     // One cell per column key; hidden columns are simply not rendered.
-                    const cells: Record<string, ReactNode> = {
+                    const cells: Record<(typeof MARKET_COLUMNS)[number]["key"], ReactNode> = {
                       name: (
                         <HoverTooltip className="mkt-item-cell" content={<ItemTooltipCard item={item} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
                           <ItemIcon icon={item.icon} quality={item.quality} iconBaseUrl={iconBaseUrl} />
@@ -522,13 +523,13 @@ export function Market() {
                       sold_low_day: formatRate(item.sold_low_day),
                       dos: item.dos !== null ? `${item.dos.toFixed(1)}d` : "—",
                       relist_noise: item.relist_noise !== null ? `${item.relist_noise.toFixed(2)}×` : "—",
-                      demand: <span className={`mkt-dem mkt-dem-${item.demand_conf}`}>{item.demand_conf}</span>,
+                      demand_conf: <span className={`mkt-dem mkt-dem-${item.demand_conf}`}>{item.demand_conf}</span>,
                     };
-                    const cellClass: Record<string, string | undefined> = {
+                    const cellClass: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
                       min_price: minLooksBait ? "mkt-price-bait" : undefined,
                       relist_noise: item.relist_noise !== null && item.relist_noise >= 2 ? "mkt-churn-high" : undefined,
                     };
-                    const cellTitle: Record<string, string | undefined> = {
+                    const cellTitle: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
                       min_price: minLooksBait ? "Min price is >25% below low30 (possible bait)" : undefined,
                     };
                     return (
@@ -536,15 +537,18 @@ export function Market() {
                         <td className="mkt-star-col">
                           <StarButton itemId={item.item_id} name={name} starred={starredIds.has(item.item_id)} onToggle={toggleStar} />
                         </td>
-                        {visibleColumns.map((col) => (
-                          <td
-                            key={col.key}
-                            className={[col.numeric ? "mkt-num" : undefined, cellClass[col.key], prefs.widths[col.key] ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}
-                            title={cellTitle[col.key]}
-                          >
-                            {prefs.widths[col.key] ? <div className="mkt-col-box" style={{ width: prefs.widths[col.key] }}>{cells[col.key]}</div> : cells[col.key]}
-                          </td>
-                        ))}
+                        {visibleColumns.map((col) => {
+                          const width = colWidth(prefs, col.key, col.primary);
+                          return (
+                            <td
+                              key={col.key}
+                              className={[col.numeric ? "mkt-num" : undefined, cellClass[col.key], width !== null ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}
+                              title={cellTitle[col.key]}
+                            >
+                              {width !== null ? <div className="mkt-col-box" style={{ width }}>{cells[col.key]}</div> : cells[col.key]}
+                            </td>
+                          );
+                        })}
                       </tr>
                     );
                   })}

@@ -10,7 +10,7 @@ import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Router } from "../lib/router";
-import { TABLE_PREFS_KEY } from "../lib/tablePrefs";
+import { PRIMARY_COL_MIN_WIDTH, TABLE_PREFS_KEY } from "../lib/tablePrefs";
 import { Market } from "./Market";
 
 const CATALOG = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/catalog.json"), "utf8"));
@@ -61,7 +61,7 @@ test("at zero rows the headers stay mounted and the message sits in the table bo
 });
 
 test("a hidden column leaves the table but keeps filtering; its chip and the Columns count tell the story", async () => {
-  window.localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ market: { hidden: ["dos", "relist_noise"], widths: { low30: 140 } } }));
+  window.localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ market: { hidden: ["dos", "relist_noise"], widths: { name: 80, low30: 140 } } }));
   const ui = await renderMarket("?dos_max=0.5");
   expect(ui.labels()).toEqual(["Item", "Verdict", "Low30", "Min", "7d Med", "vs 7d", "Best Buy", "Best Sell", "Supply", "Sold/day", "Demand"]);
   expect(ui.container.querySelector("button.mkt-columns-btn")!.textContent).toBe("Columns (10/12)");
@@ -69,12 +69,26 @@ test("a hidden column leaves the table but keeps filtering; its chip and the Col
   const headers = [...ui.container.querySelectorAll<HTMLElement>("thead th")];
   expect(headers).toHaveLength(12); // the star column plus eleven visible ones
   expect(headers.find((th) => th.textContent!.includes("Min"))!.style.width).toBe("");
-  expect(ui.container.querySelector("thead .mkt-resize")!.getAttribute("aria-label")).toBe("Resize Item column");
-  for (const row of ui.container.querySelectorAll("tbody tr")) expect(row.querySelectorAll("td")).toHaveLength(12);
+  const itemHandle = ui.container.querySelector("thead .mkt-resize")!;
+  expect(itemHandle.getAttribute("aria-label")).toBe("Resize Item column");
+  expect(itemHandle.getAttribute("aria-valuenow")).toBe(String(PRIMARY_COL_MIN_WIDTH));
+  const rows = [...ui.container.querySelectorAll("tbody tr")];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.querySelectorAll("td")).toHaveLength(12);
+    expect(row.querySelector("td:last-child .mkt-dem")!.textContent).toBe("HIGH");
+  }
   // A stored width pins the column through a fixed-width box in its cells (the header follows the column).
   const low30 = [...ui.container.querySelectorAll<HTMLElement>("thead th")].find((th) => th.textContent!.includes("Low30"))!;
   expect(low30.style.width).toBe("");
-  const box = document.querySelector<HTMLElement>("tbody td .mkt-col-box")!; // the first resized cell: Low30 is the first column with a width
-  expect(box.style.width).toBe("140px");
+  const boxes = [...rows[0]!.querySelectorAll<HTMLElement>("td .mkt-col-box")];
+  expect(boxes.map((b) => b.style.width)).toEqual([`${PRIMARY_COL_MIN_WIDTH}px`, "140px"]);
+  await ui.unmount();
+});
+
+test("every Market row renders its Demand confidence badge", async () => {
+  const ui = await renderMarket("?kind=all");
+  const badges = [...ui.container.querySelectorAll<HTMLElement>("tbody tr td:last-child .mkt-dem")].map((el) => el.textContent);
+  expect(badges).toEqual(["HIGH", "HIGH", "HIGH", "MED", "HIGH", "LOW", "LOW", "LOW"]);
   await ui.unmount();
 });

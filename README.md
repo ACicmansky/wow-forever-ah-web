@@ -158,8 +158,8 @@ added to the header, so the table never grows. The control matches the column's 
 A bound with no price behind it (a dash in the cell) never matches, so `≤ 5g` really means priced under 5g.
 The Buy & Resell `Discount` bounds use the sign the cells show: `Max: -20` means at least 20 % off.
 Every active filter becomes a removable chip above the table (`Low30: ≤ 5g`, `Verdict: GREAT BUY, GOOD BUY`,
-`Best Sell: Active now · ≤ -10%`) with a **Clear all**; **Reset column** in the popover clears that one column
-and is disabled while it has nothing to reset. Escape or a click outside closes the popover and returns focus to
+`Best Sell: Active now · ≤ -10%`) with a **Clear all**; **Reset column** in the popover clears that column's
+filter and custom width and is disabled while it has nothing to reset. Escape or a click outside closes the popover and returns focus to
 the funnel; it is kept inside the viewport (the rightmost columns open right-aligned) and never fetches — it
 works on the rows already on screen. An existing bound reopens in the input exactly as it was entered (money as
 WoW coins), so it always parses straight back. The Market's **Item** search box and **Demand** segmented bar
@@ -186,7 +186,7 @@ top reagents.
 
 **Resizing, hiding columns, and the top scrollbar.** Every data column header has a resize handle on its right
 edge (`role="separator"`): drag it with the pointer, nudge it with ← → (Shift steps four times further), or
-double-click to reset — always clamped to 64–480 px (the Item / Craft column never under 160 px), and a press
+double-click (or use **Reset column** in the filter popover) to restore the default width — always clamped to 64–480 px (the Item / Craft column never under 160 px), and a press
 on the handle never sorts or opens the popover. The **Columns** button above each table opens a portaled
 popover with a checkbox per column; the primary column is locked on so a table can never become empty, the
 button reads `Columns (10/12)` while anything is hidden, and **Reset columns** clears both hidden columns and

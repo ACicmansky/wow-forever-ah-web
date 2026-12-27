@@ -38,7 +38,19 @@ const DE_PROFIT_HINT = "Expected disenchant value minus the buy price (the value
 const SELL_HINT = "The collector's best 3-hour selling window on your clock, with its premium vs the 7-day median.";
 const CRAFT_SELL_HINT = "The collector's best 3-hour selling window for the craft, on your clock.";
 
-export const BUY_RESELL_COLUMNS: readonly Column<BuyResellDeal>[] = [
+export type BuyResellColumnKey =
+  | "item"
+  | "buy_price"
+  | "ref_price"
+  | "discount_pct"
+  | "net_profit"
+  | "margin_pct"
+  | "demand_conf"
+  | "supply"
+  | "sold_low_day"
+  | "best_sell_hour";
+
+export const BUY_RESELL_COLUMNS: readonly Column<BuyResellDeal, BuyResellColumnKey>[] = [
   { key: "item", label: "Item", primary: true, hint: "The item. Click to sort; the funnel narrows by name.", sort: of(byName), filters: [text("item", "Item", byName)] },
   { key: "buy_price", label: "Buy At", hint: "The price to buy at right now.", numeric: true, sort: of((d) => d.buy_price), filters: [money("buy_at", "Buy At", (d) => d.buy_price)] },
   {
@@ -77,7 +89,18 @@ export const BUY_RESELL_COLUMNS: readonly Column<BuyResellDeal>[] = [
   { key: "best_sell_hour", label: "Best Sell", hint: SELL_HINT, numeric: true, sort: of((d) => d.best_sell_pct, true), filters: [sellWindow((d) => d.best_sell_hour)] },
 ];
 
-export const DISENCHANT_COLUMNS: readonly Column<DisenchantDeal>[] = [
+export type DisenchantColumnKey =
+  | "item"
+  | "item_level"
+  | "buy_price"
+  | "de_value"
+  | "net_profit"
+  | "margin_pct"
+  | "demand_conf"
+  | "supply"
+  | "mats";
+
+export const DISENCHANT_COLUMNS: readonly Column<DisenchantDeal, DisenchantColumnKey>[] = [
   { key: "item", label: "Item", primary: true, hint: "The item. Click to sort; the funnel narrows by name.", sort: of(byName), filters: [text("item", "Item", byName)] },
   { key: "item_level", label: "iLvl", hint: "Item level — disenchant loot scales with it.", numeric: true, sort: of((d) => d.item_level), filters: [count("ilvl", "iLvl", (d) => d.item_level, true)] },
   { key: "buy_price", label: "Buy At", hint: "The price to buy at right now.", numeric: true, sort: of((d) => d.buy_price), filters: [money("buy_at", "Buy At", (d) => d.buy_price)] },
@@ -89,8 +112,21 @@ export const DISENCHANT_COLUMNS: readonly Column<DisenchantDeal>[] = [
   { key: "mats", label: "Materials", hint: "Each material's chance × average quantity × unit price. The funnel narrows by material name or ID.", sort: of((d) => d.mats.length, true), filters: [matsText("mats", "Materials")] },
 ];
 
+export type CraftColumnKey =
+  | "name"
+  | "profession"
+  | "mat_cost"
+  | "sale_price"
+  | "net_profit"
+  | "margin_pct"
+  | "demand_conf"
+  | "sold_low_day"
+  | "dos"
+  | "best_sell_hour"
+  | "mats";
+
 /** Known Crafts columns; the Profession filter offers the professions present in `rows`. */
-export function craftsColumns(rows: readonly CraftDeal[]): readonly Column<CraftDeal>[] {
+export function craftsColumns(rows: readonly CraftDeal[]): readonly Column<CraftDeal, CraftColumnKey>[] {
   const name = (d: CraftDeal) => itemDisplayName({ item_id: d.output_item_id, name: d.name });
   const professions = [...new Set(rows.map((d) => d.profession))].sort();
   return [

@@ -16,11 +16,11 @@ import { placeTooltip } from "../../lib/floating";
 const finePointer = (): boolean =>
   typeof window === "undefined" || typeof window.matchMedia !== "function" || !window.matchMedia("(pointer: coarse)").matches;
 
-export function useHoverTooltip(content: ReactNode, enabled = true) {
+export function useHoverTooltip(content: ReactNode) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
-  const on = enabled && Boolean(content) && finePointer(); // no hint, no tooltip box
+  const on = Boolean(content) && finePointer(); // no hint, no tooltip box
 
   // Rendered first (hidden) so it can be measured, then positioned — all before the browser paints.
   useLayoutEffect(() => {

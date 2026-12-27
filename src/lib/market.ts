@@ -39,6 +39,8 @@ export type CatalogSortKey =
 
 export type SortDir = "asc" | "desc";
 
+export type MarketColumnKey = Exclude<CatalogSortKey, "vendor_profit" | "abs_delta_pct">;
+
 /** The sortable table columns of the Market, in display order; `vendor_profit` and `abs_delta_pct` rank presets only. */
 export const TABLE_SORT_KEYS: readonly CatalogSortKey[] = [
   "name",
@@ -264,7 +266,7 @@ const timing = (key: "best_buy_pct" | "best_sell_pct"): ColumnFilter<CatalogItem
  * data-typed filter (the Item column shares the search box; the Demand column shares the segmented bar, so
  * neither lives in `CatalogQuery.columns`) plus a hover explanation.
  */
-export const MARKET_COLUMNS: readonly Column<CatalogItem, CatalogSortKey>[] = [
+export const MARKET_COLUMNS: readonly Column<CatalogItem, MarketColumnKey>[] = [
   { key: "name", label: SORT_LABELS.name, primary: true, hint: "Item name. Click to sort A→Z; the funnel narrows by name or ID — the same text as the search box.", filters: [{ key: "search", label: SORT_LABELS.name, type: "text", value: itemDisplayName }] },
   {
     key: "verdict",

@@ -6,7 +6,7 @@
  * it. The panel is portaled to `document.body`, past the sticky header's stacking context. The trigger lights
  * up antique gold with a dot while the column has an active filter.
  */
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -201,15 +201,18 @@ interface ColumnFilterPopoverProps<T> {
   filters: readonly ColumnFilter<T>[];
   values: Readonly<Record<string, FilterValue | undefined>>;
   onChange: (key: string, value: FilterValue | undefined) => void;
+  /** Present while this column has a custom width; `Reset column` restores the default width too. */
+  onResetWidth?: () => void;
 }
 
-export function ColumnFilterPopover<T>({ label, filters, values, onChange }: ColumnFilterPopoverProps<T>) {
+export function ColumnFilterPopover<T>({ label, filters, values, onChange, onResetWidth }: ColumnFilterPopoverProps<T>) {
   const rootRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Drafts>({});
   const active = filters.some((filter) => isActiveValue(values[filter.key]));
+  const canReset = active || Boolean(onResetWidth);
 
   const commit = (key: string, value: FilterValue | undefined) => onChange(key, isActiveValue(value) ? value : undefined);
   const close = (restoreFocus = false) => {
@@ -223,11 +226,6 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
 
   // Anchored, clamped, and closed by the shared panel mechanics; Escape inside the panel is handled below.
   const style = useAnchoredPanel({ open, anchorRef: rootRef, panelRef, onClose: close });
-
-  // Focus the first field so the keyboard lands inside the dialog — without scrolling the page (which would close it).
-  useEffect(() => {
-    if (open) panelRef.current?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
-  }, [open]);
 
   const parsedBounds = filters.filter(hasTypedBounds).map((filter) => {
     const draft = drafts[filter.key];
@@ -247,7 +245,10 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
     close(true);
   };
   const reset = () => {
-    for (const filter of filters) commit(filter.key, undefined);
+    for (const filter of filters) {
+      if (isActiveValue(values[filter.key])) commit(filter.key, undefined);
+    }
+    onResetWidth?.();
     close(true);
   };
   const onDraft = (key: string, patch: Partial<BoundsDraft>) => {
@@ -315,7 +316,7 @@ export function ColumnFilterPopover<T>({ label, filters, values, onChange }: Col
             <p className="mkt-pop-warning">Min is above max — nothing will match.</p>
           )}
           <div className="mkt-popover-actions">
-            <button type="button" className="btn mkt-popover-reset" disabled={!active} onClick={reset}>
+            <button type="button" className="btn mkt-popover-reset" disabled={!canReset} onClick={reset}>
               Reset column
             </button>
             {hasBounds && (

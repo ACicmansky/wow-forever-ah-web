@@ -6,6 +6,7 @@ import {
   PRIMARY_COL_MIN_WIDTH,
   TABLE_PREFS_KEY,
   clampColWidth,
+  colWidth,
   hasPrefs,
   readTablePrefs,
   toggleHidden,
@@ -55,12 +56,27 @@ describe("tablePrefs", () => {
       [TABLE_PREFS_KEY]: JSON.stringify({
         market: { hidden: ["dos", 7, "dos", null], widths: { low30: "wide", min_price: -50, supply: 1e9, dos: 123.4 } },
         other: 42,
+        arr: [],
+        arrWidths: { hidden: ["dos"], widths: [100, 200] },
       }),
     });
     expect(readTablePrefs("market", stale)).toEqual({ hidden: ["dos"], widths: { min_price: MIN_COL_WIDTH, supply: MAX_COL_WIDTH, dos: 123 } });
     expect(readTablePrefs("other", stale)).toEqual(NO_PREFS);
+    expect(readTablePrefs("arr", stale)).toEqual(NO_PREFS);
+    expect(readTablePrefs("arrWidths", stale)).toEqual({ hidden: ["dos"], widths: {} });
     expect(clampColWidth(300)).toBe(300);
     expect(clampColWidth(10, PRIMARY_COL_MIN_WIDTH)).toBe(PRIMARY_COL_MIN_WIDTH);
+    expect(colWidth({ hidden: [], widths: { name: 80, low30: 80 } }, "name", true)).toBe(PRIMARY_COL_MIN_WIDTH);
+    expect(colWidth({ hidden: [], widths: { name: 80, low30: 80 } }, "low30", false)).toBe(80);
+    expect(colWidth({ hidden: [], widths: {} }, "name", true)).toBeNull();
+  });
+
+  test.each(["null", "42", "true", '"corrupt"', "[]"])("non-object JSON blob %s reads as empty and is overwritten on write", (blob) => {
+    const storage = fakeStorage({ [TABLE_PREFS_KEY]: blob });
+    expect(readTablePrefs("market", storage)).toEqual(NO_PREFS);
+    writeTablePrefs("market", { hidden: ["dos"], widths: { low30: 140 } }, storage);
+    expect(JSON.parse(storage.data.get(TABLE_PREFS_KEY)!)).toEqual({ market: { hidden: ["dos"], widths: { low30: 140 } } });
+    expect(readTablePrefs("market", storage)).toEqual({ hidden: ["dos"], widths: { low30: 140 } });
   });
 
   test("a storage that throws falls back to session memory for that table", () => {
