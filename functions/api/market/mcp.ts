@@ -4,7 +4,7 @@ import { InvalidKvPayload } from "../../_lib/kv";
 import { INSTRUCTIONS, PROTOCOL_VERSION, SERVER_INFO, SUPPORTED_PROTOCOL_VERSIONS, McpParamsError, callTool, listTools } from "../../_lib/mcp";
 
 /**
- * `POST /api/market/mcp` — a stateless Streamable-HTTP MCP server (JSON-RPC 2.0, SEP-2575) over the live
+ * `POST /api/market/mcp` — a stateless Streamable-HTTP MCP server (JSON-RPC 2.0, protocol 2025-06-18) over the live
  * market data: one request, one JSON response, no SSE stream and no `Mcp-Session-Id`. Every other method is
  * `405` with `Allow: POST`. Gated by `functions/_middleware.ts` exactly like the other market routes: public
  * while `PUBLIC_MARKET === "true"`, otherwise the session cookie or a Bearer token.

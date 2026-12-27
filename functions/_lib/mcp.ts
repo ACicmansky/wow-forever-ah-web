@@ -56,7 +56,7 @@ type DealKind = (typeof DEAL_KINDS)[number];
 // ---------------------------------------------------------------------------
 
 /**
- * Reads one tool's arguments. Every `take*` returns a placeholder once a problem has been found, so a tool
+ * Reads one tool's arguments. Each reader method returns a placeholder once a problem has been found, so a tool
  * declares its fields in one pass and `finish()` reports the first problem as the rejection message.
  */
 class ArgReader {

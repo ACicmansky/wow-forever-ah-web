@@ -9,7 +9,7 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
   `catalog`, `deals`, `crafts`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
   for the browser (no catalog/shard JSON parsing on those routes); the Worker parses a gzip key only where it must — `GET /api/market/ops`
   redacts the small `ops` summary, the validated `config:alerts` write parses JSON, and the [MCP endpoint](#mcp-endpoint-apimarketmcp)
-  gunzips `catalog` / `crafts` / `deals` to answer its read-only tools).
+  gunzips `catalog` / `crafts` / `deals` to answer its read-only tools.
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
   (keys `ops`, `catalog`, `deals`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`) and `tools/ah_crafts.py`
   (key `crafts`: every tracked recipe priced once), plus the
@@ -57,9 +57,10 @@ Sessions are `HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000` cookies (`Secure`
 
 ## Public market API
 
-Every market route is a plain `GET` under the same gate (public while `PUBLIC_MARKET=true`, otherwise the session
-cookie or a Bearer token). The gzip keys stream exactly as the collector stored them (`Content-Encoding: gzip`, the
-Worker never parses them) with `Cache-Control: public, max-age=60` when public and `private, max-age=60` when not.
+Every route in the table below is a plain `GET` under the same gate (public while `PUBLIC_MARKET=true`, otherwise the session
+cookie or a Bearer token); `POST /api/market/mcp` shares the gate but parses gzip keys with `Cache-Control: no-store`
+(see [MCP endpoint](#mcp-endpoint-apimarketmcp)). The `GET` gzip keys stream exactly as the collector stored them
+(`Content-Encoding: gzip`, never parsed on those routes) with `Cache-Control: public, max-age=60` when public and `private, max-age=60` when not.
 
 | Route | KV key | Body |
 | --- | --- | --- |
@@ -325,7 +326,7 @@ token is configured; with either in place a bad credential is a plain `401`.
 Connect Claude, Cursor, Claude Code, or any MCP-speaking agent straight to the live market: a **read-only, stateless
 Streamable-HTTP MCP server** (JSON-RPC 2.0, protocol `2025-06-18`) mounted under the market gate — public while
 `PUBLIC_MARKET=true`, otherwise exactly the other market routes' credentials (the session cookie, `Bearer <BOT_TOKEN_READ>`,
-or `Bearer <BOT_TOKEN_WRITE>`; anonymous → `401`). It reads only the `catalog`, `crafts`, and `deals` KV keys — never
+or `Bearer <BOT_TOKEN_WRITE>`; anonymous → `401`). It reads only the `catalog`, `crafts`, and `deals` KV keys (cached per isolate for 60 s, so fresh writes appear within a minute) — never
 writes, never calls out — and every tool answers one JSON-RPC response (`Content-Type: application/json`,
 `Cache-Control: no-store`): no SSE stream and no `Mcp-Session-Id`, so `GET` and `DELETE` are `405` with `Allow: POST`.
 
@@ -339,7 +340,7 @@ writes, never calls out — and every tool answers one JSON-RPC response (`Conte
 Amounts are integer copper (10000 = 1 gold); every `*_copper` field rides with a `g/s/c` string. Unknown tool →
 JSON-RPC `-32602` with the allowed names, a bad argument → `-32602` naming the field and the fix, an unknown method →
 `-32601`, a non-envelope body → `-32600`, malformed JSON → `-32700`, a body over 16 KB → `413`, a KV value that is not
-readable gzip JSON → `-32603` (a fixed message — never a stack). Notifications (`notifications/initialized`, …) get
+readable gzip JSON with the expected structure → `-32603` (a fixed message — never a stack). Notifications (`notifications/initialized`, …) get
 `202` with an empty body. A key the hourly export has not published yet is a normal result with `isError: true` and
 `dataset not yet published`, so the model can say so instead of guessing.
 
@@ -431,7 +432,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual") + readGzipJson (DecompressionStream) for the keys the Worker must parse
-functions/_lib/mcp.ts           the read-only MCP tools (search_items, get_item_price, top_crafts, find_deals) over catalog / crafts / deals: argument validation, in-place row scans, g/s/c helpers
+functions/_lib/mcp.ts           the read-only MCP tools (search_items, get_item_price, top_crafts, find_deals) over catalog / crafts / deals: 60s per-isolate cache, argument validation, in-place row scans, g/s/c helpers
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip, mcp), admin routes
