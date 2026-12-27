@@ -2,9 +2,9 @@
  * Client market data store (in-memory cached fetches) and pure filtering, sorting,
  * pricing, chart-windowing, and order-book bait-analysis helpers.
  */
-import { request } from "./api";
+import { api, request } from "./api";
 import { catalogItems } from "../types/ah";
-import type { Bar, CatalogItem, CatalogPayload, DealsPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
+import type { Bar, CatalogItem, CatalogPayload, CraftsPayload, DealsPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
 import { allFilters, isActiveValue, matchesFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState } from "./columnFilters";
 import { exactMedian, inUtcWindow } from "./timing";
@@ -359,6 +359,7 @@ const nameCollator = new Intl.Collator("en", { sensitivity: "base" });
 let catalogPromise: Promise<CatalogItem[]> | null = null;
 let loadedIconBaseUrl: string | null = null;
 let dealsPromise: Promise<DealsPayload> | null = null;
+let craftsPromise: Promise<CraftsPayload> | null = null;
 const shardPromises = new Map<number, Promise<ItemShardPayload>>();
 
 export function shardForItem(itemId: number): number {
@@ -398,6 +399,17 @@ export function fetchDeals(): Promise<DealsPayload> {
   return pending;
 }
 
+/** Fetches the public `crafts` board (`/api/market/crafts`) once and caches it in module memory. */
+export function fetchCrafts(): Promise<CraftsPayload> {
+  if (craftsPromise) return craftsPromise;
+  const pending = api.crafts().catch((err: unknown) => {
+    if (craftsPromise === pending) craftsPromise = null;
+    throw err;
+  });
+  craftsPromise = pending;
+  return pending;
+}
+
 /** Fetches `/api/market/items/${itemId % 16}` and caches each shard payload in module memory. */
 export function fetchItemShard(itemId: number): Promise<ItemShardPayload> {
   const shard = shardForItem(itemId);
@@ -411,11 +423,12 @@ export function fetchItemShard(itemId: number): Promise<ItemShardPayload> {
   return pending;
 }
 
-/** Clears cached catalog, shard, and deals promises (used by tests). */
+/** Clears cached catalog, shard, deals, and crafts promises (used by tests). */
 export function clearMarketCache(): void {
   catalogPromise = null;
   loadedIconBaseUrl = null;
   dealsPromise = null;
+  craftsPromise = null;
   shardPromises.clear();
 }
 

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, demandSet, type CatalogQuery } from "./market";
-import { DEALS_TABS, chartRangePath, dealsPath, marketSearch, parseChartRange, parseDealsTab, parseMarketQuery, withParam } from "./url";
+import { DEFAULT_CRAFTS_QUERY, type CraftsQuery } from "./crafts";
+import { CRAFTS_FILTERS, type CraftsMeta } from "./crafts";
+import { DEALS_TABS, chartRangePath, craftsItemPath, craftsSearch, dealsPath, marketSearch, parseChartRange, parseCraftsQuery, parseDealsTab, parseMarketQuery, withParam } from "./url";
 
 const roundTrip = (query: Partial<CatalogQuery>, page = 1) => {
   const state = { query: { ...DEFAULT_CATALOG_QUERY, ...query }, page };
@@ -165,5 +167,85 @@ describe("chart range and deals tab", () => {
     expect(parseDealsTab("?tab=crafts")).toBe("crafts");
     expect(parseDealsTab("?tab=enchants")).toBe("buy_resell");
     for (const tab of DEALS_TABS) expect(parseDealsTab(dealsPath(tab).replace("/deals", ""))).toBe(tab);
+  });
+});
+
+describe("parseCraftsQuery / craftsSearch (the /crafts board)", () => {
+  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking"], specs: ["Elemental Leatherworking"], sources: ["vendor", "drop", "quest", "trainer"] };
+  const roundTrip = (patch: Partial<CraftsQuery>) => {
+    const query = { ...DEFAULT_CRAFTS_QUERY, ...patch };
+    const search = craftsSearch(query);
+    expect(search.startsWith("?")).toBe(true);
+    expect(parseCraftsQuery(search, META), search).toEqual(query);
+    return search;
+  };
+
+  test("the default view is the bare `/crafts` in both directions; a URL without a crafts key asks for nothing", () => {
+    expect(craftsSearch(DEFAULT_CRAFTS_QUERY)).toBe("");
+    expect(parseCraftsQuery("", META)).toBeNull();
+    expect(parseCraftsQuery("?", META)).toBeNull();
+    expect(parseCraftsQuery("?utm_source=x&tab=crafts", META)).toBeNull();
+  });
+
+  test("every top-level control mirrors into the URL and back; the honest defaults stay off it", () => {
+    expect(roundTrip({ search: "Devilsaur" })).toBe("?q=Devilsaur");
+    expect(roundTrip({ profession: "Leatherworking" })).toBe("?prof=Leatherworking");
+    expect(roundTrip({ skillMin: 250, skillMax: 300 })).toBe("?skill_min=250&skill_max=300");
+    expect(roundTrip({ skillMin: 275 })).toBe("?skill_min=275");
+    expect(roundTrip({ skillMax: 260 })).toBe("?skill_max=260");
+    expect(roundTrip({ demand: "high" })).toBe("?demand=high");
+    expect(roundTrip({ demand: "all" })).toBe("?demand=all"); // the illiquid opt-in, written; `med+` is the default and is not
+    expect(roundTrip({ profitableOnly: false })).toBe("?profit=0"); // only switching it off is written
+    expect(roundTrip({ showBop: true })).toBe("?bop=1");
+    expect(roundTrip({ spec: "Elemental Leatherworking" })).toBe("?spec=Elemental+Leatherworking");
+    expect(roundTrip({ source: "drop" })).toBe("?src=drop");
+    expect(roundTrip({ item: 15063 })).toBe("?item=15063");
+    expect(roundTrip({ sortBy: "name", sortDir: "asc" })).toBe("?sort=name"); // the column's own first-click direction (asc) is left out
+    expect(roundTrip({ sortBy: "name", sortDir: "desc" })).toBe("?sort=name&dir=desc");
+    expect(roundTrip({ sortDir: "asc" })).toBe("?dir=asc"); // net profit ascending
+    expect(
+      roundTrip({ search: "devil", profession: "Leatherworking", skillMin: 250, skillMax: 300, demand: "all", profitableOnly: false, showBop: true, spec: "Elemental Leatherworking", source: "drop", item: 15063, sortBy: "name", sortDir: "desc" }),
+    ).toBe("?q=devil&prof=Leatherworking&skill_min=250&skill_max=300&demand=all&profit=0&bop=1&spec=Elemental+Leatherworking&src=drop&item=15063&sort=name&dir=desc");
+  });
+
+  test("the per-column header filters ride the same URL with their compact keys", () => {
+    expect(CRAFTS_FILTERS.map((f) => f.key)).toEqual(["mat_cost", "sale_price", "profit", "margin", "sold", "dos", "depth", "sell"]);
+    expect(roundTrip({ columns: { profit: { min: 10000, max: null } } })).toBe("?profit_min=10000"); // whole copper: ≥ 1g
+    expect(roundTrip({ columns: { profit: { min: null, max: 50000 } } })).toBe("?profit_max=50000");
+    expect(roundTrip({ columns: { mat_cost: { min: 1, max: 99999 } } })).toBe("?mat_cost_min=1&mat_cost_max=99999");
+    expect(roundTrip({ columns: { sale_price: { min: 125000, max: null } } })).toBe("?sale_price_min=125000");
+    expect(roundTrip({ columns: { margin: { min: null, max: -5 } } })).toBe("?margin_max=-5");
+    expect(roundTrip({ columns: { sold: { min: 12.5, max: null } } })).toBe("?sold_min=12.5");
+    expect(roundTrip({ columns: { dos: { min: null, max: 0.5 } } })).toBe("?dos_max=0.5");
+    expect(roundTrip({ columns: { depth: { min: 10, max: null } } })).toBe("?depth_min=10");
+    expect(roundTrip({ columns: { sell: { activeNow: true, hasTiming: false, min: null, max: null } } })).toBe("?sell_now=1");
+    expect(roundTrip({ columns: { sell: { activeNow: false, hasTiming: true, min: null, max: 5 } } })).toBe("?sell_has=1&sell_max=5");
+    // The shared header filters (search, profession, skill, spec, source) are the top-level controls' own params; an inactive
+    // column value never reaches the URL.
+    const inactive = { ...DEFAULT_CRAFTS_QUERY, skillMin: 250, skillMax: 300, columns: { profit: { min: null, max: null }, sell: { activeNow: false, hasTiming: false, min: null, max: null } } };
+    expect(craftsSearch(inactive)).toBe("?skill_min=250&skill_max=300");
+    expect(parseCraftsQuery("?skill_min=250&skill_max=300", META)?.columns).toEqual({});
+  });
+
+  test("invalid or unknown values fall back to their defaults instead of failing", () => {
+    expect(parseCraftsQuery("?prof=Necromancy&skill_min=-5&skill_max=1.5&demand=ALL&profit=no&bop=true&spec=Dragonscale+Leatherworking&src=fishing&item=abc&sort=nope&dir=sideways", META)).toEqual({ ...DEFAULT_CRAFTS_QUERY, skillMin: null });
+    expect(parseCraftsQuery("?skill_min=0&skill_max=0", META)).toMatchObject({ skillMin: 0, skillMax: 0 });
+    expect(parseCraftsQuery("?skill_min=1e5&item=0&item=1.0", META)).toMatchObject({ skillMin: null, item: null });    expect(parseCraftsQuery("?item=15063", META)?.item).toBe(15063);
+    expect(parseCraftsQuery("?q=%20Rugged%20Leather%20", META)?.search).toBe(" Rugged Leather "); // kept verbatim
+    expect(parseCraftsQuery("?q=Órfão", META)?.search).toBe("Órfão");
+    expect(parseCraftsQuery("?sort=name", META)).toMatchObject({ sortBy: "name", sortDir: "asc" });
+    expect(parseCraftsQuery("?sort=depth", META)).toMatchObject({ sortBy: "depth", sortDir: "desc" });
+    expect(parseCraftsQuery("?profit=1", META)?.profitableOnly).toBe(true); // anything but `0` is the default
+    expect(parseCraftsQuery("?bop=0", META)?.showBop).toBe(false);
+    // Junk column params are dropped and never re-emitted.
+    const state = parseCraftsQuery("?profit_min=5g&profit_max=1.5&depth_min=2.5&sell_now=yes&sold_min=NaN&nope=1&margin_max=-15.5", META)!;
+    expect(state.columns).toEqual({ margin: { min: null, max: -15.5 } });
+    expect(craftsSearch(state)).toBe("?margin_max=-15.5");
+    expect(parseCraftsQuery("?profit_min=abc", META)).toEqual(DEFAULT_CRAFTS_QUERY); // a column key with junk only is still a crafts URL
+  });
+
+  test("the Item Detail badge links to the recipes that craft or use its item", () => {
+    expect(craftsItemPath(15063)).toBe("/crafts?item=15063");
+    expect(parseCraftsQuery(craftsItemPath(15063).replace("/crafts", ""), META)).toEqual({ ...DEFAULT_CRAFTS_QUERY, item: 15063 });
   });
 });

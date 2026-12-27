@@ -222,6 +222,11 @@ describe("parseBoundInput / boundInputText", () => {
     expect(parseBoundInput(bound("count"), "1000000000000000000000").error).toBe("That number is too large.");
     expect(parseBoundInput(bound("pct"), "0.0000001")).toEqual({ value: null, error: "That number is too small." });
     expect(parseBoundInput(bound("pct"), "-0.0000001").error).toBe("That number is too small.");
+    const wholeNonNeg: BoundSpec = { type: "number", integer: true, nonNegative: true };
+    expect(parseBoundInput(wholeNonNeg, "-5")).toEqual({ value: null, error: "Enter 0 or above." });
+    expect(parseBoundInput(wholeNonNeg, "-0")).toEqual({ value: null, error: "Enter 0 or above." });
+    expect(parseBoundInput(wholeNonNeg, "0")).toEqual({ value: 0, error: null });
+    expect(parseBoundInput(wholeNonNeg, "250")).toEqual({ value: 250, error: null });
   });
 
   test("existing bounds open in the input as text that parses straight back", () => {
@@ -266,6 +271,9 @@ describe("URL codec", () => {
     // A bound that only prints as `1e-7` could not be written back, so it is not read either.
     expect(parseFilterState(new URLSearchParams("pct_min=0.0000001&pct_max=-0.0000001"), FILTERS)).toEqual({});
     expect(parseFilterState(new URLSearchParams(""), FILTERS)).toEqual({});
+    const nonNegFilter: EncodedFilter<Row> = { key: "skill", label: "Skill", type: "number", integer: true, nonNegative: true, value: (r) => r.count };
+    expect(parseFilterState(new URLSearchParams("skill_min=-5&skill_max=-0"), [nonNegFilter])).toEqual({});
+    expect(parseFilterState(new URLSearchParams("skill_min=0&skill_max=300"), [nonNegFilter])).toEqual({ skill: { min: 0, max: 300 } });
   });
 
   test("the parameter keys a filter owns — and a text filter owns none", () => {

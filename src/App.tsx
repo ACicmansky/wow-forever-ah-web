@@ -5,6 +5,7 @@ import { formatAge, freshness, useOps } from "./lib/useOps";
 import { AhCrest } from "./components/AhCrest";
 import { OpsPill } from "./components/OpsPill";
 import { Alerts } from "./pages/Alerts";
+import { Crafts } from "./pages/Crafts";
 import { Deals } from "./pages/Deals";
 import { ItemDetail } from "./pages/ItemDetail";
 import { Login } from "./pages/Login";
@@ -49,6 +50,7 @@ function Shell() {
         </Link>
         <nav className="nav" aria-label="Main">
           <Link to="/">Market</Link>
+          <Link to="/crafts">Crafts</Link>
           <Link to="/deals">Deals</Link>
           <Link
             to="/alerts"
@@ -114,9 +116,8 @@ function Routes({ session, onLogin }: { session: State; onLogin: () => Promise<v
   // Private market: everything needs the session. Public market: only the Alerts & Rules editor does.
   if (!session.authenticated && !session.publicMarket) return <Navigate to={loginPath(path + search)} />;
   if (path === "/") return <Market />;
+  if (path === "/crafts") return <Crafts />;
   if (path === "/deals") return <Deals />;
-  // `/crafts` is the Known Crafts board under its own short link; the canonical URL names the tab.
-  if (path === "/crafts") return <Navigate to="/deals?tab=crafts" />;
   const item = matchPath("/item/:id", path);
   if (item) return <ItemDetail id={item.id!} />;
   if (path === "/alerts") return session.authenticated ? <Alerts /> : <Navigate to={loginPath(path + search)} />;

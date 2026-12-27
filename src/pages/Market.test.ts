@@ -88,7 +88,7 @@ test("a hidden column leaves the table but keeps filtering; its chip and the Col
 
 test("every Market row renders its Demand confidence badge", async () => {
   const ui = await renderMarket("?kind=all");
-  const badges = [...ui.container.querySelectorAll<HTMLElement>("tbody tr td:last-child .mkt-dem")].map((el) => el.textContent);
-  expect(badges).toEqual(["HIGH", "HIGH", "HIGH", "MED", "HIGH", "LOW", "LOW", "LOW"]);
+  const badges = [...ui.container.querySelectorAll<HTMLElement>("tbody tr td:last-child .mkt-dem")].map((el) => el.textContent); // every row, in sold/day order
+  expect(badges).toEqual(["HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "HIGH", "LOW", "LOW", "LOW"]);
   await ui.unmount();
 });

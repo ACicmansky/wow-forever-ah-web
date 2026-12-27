@@ -26,7 +26,7 @@ const COOKIE = "ah_session=dev";
 const TOKEN_READ = process.env.DEV_BOT_TOKEN_READ ?? "dev-bot-read-token-000000000000000";
 const TOKEN_WRITE = process.env.DEV_BOT_TOKEN_WRITE ?? "dev-bot-write-token-000000000000000";
 /** route tail (`items:3`, `alert-candidates`) → fixture file name; colons are not file-name safe. */
-const MARKET_FIXTURES: Record<string, string> = { ops: "ops", catalog: "catalog", deals: "deals" };
+const MARKET_FIXTURES: Record<string, string> = { ops: "ops", catalog: "catalog", deals: "deals", crafts: "crafts" };
 for (let shard = 0; shard < 16; shard++) MARKET_FIXTURES[`items:${shard}`] = `items-${shard}`;
 const ADMIN_FIXTURES: Record<string, string> = { ops: "ops", "alert-candidates": "alert-candidates" };
 

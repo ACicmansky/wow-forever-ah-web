@@ -1,8 +1,8 @@
 /**
  * Shareable URL state: the Market's search, filters, per-column filters, sort, starred / preset view and page,
- * the Item Detail chart range, and the Deals tab all live in `location.search`, so a copied URL reopens the
- * same view. Defaults are omitted (the bare `/` is the default Market) and anything invalid or unknown falls
- * back to its default instead of failing.
+ * the Item Detail chart range, the Deals tab, and the whole `/crafts` board view all live in `location.search`,
+ * so a copied URL reopens the same view. Defaults are omitted (the bare `/` is the default Market) and anything
+ * invalid or unknown falls back to its default instead of failing.
  */
 import {
   CATALOG_QUALITIES,
@@ -23,6 +23,8 @@ import {
   type SortDir,
 } from "./market";
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
+import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
+import type { CraftsMeta, CraftsQuery } from "./crafts";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -124,4 +126,64 @@ export function dealsPath(tab: DealsTab): string {
 /** The Deals tab in the URL; the default when absent or unknown. */
 export function parseDealsTab(search: string): DealsTab {
   return one(new URLSearchParams(search), "tab", DEALS_TABS, DEFAULT_DEALS_TAB);
+}
+
+const CRAFTS_KEYS = new Set(["q", "prof", "skill_min", "skill_max", "demand", "profit", "bop", "spec", "src", "item", "sort", "dir", ...CRAFTS_FILTERS.flatMap(filterParamKeys)]);
+
+const wholeNumber = (raw: string | null): number | null => (raw !== null && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null);
+const positive = (raw: string | null): number | null => {
+  const value = wholeNumber(raw);
+  return value !== null && value > 0 ? value : null;
+};
+
+/**
+ * The `/crafts` board's state encoded in a query string, or null when it carries no crafts key at all (the bare
+ * `/crafts`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a profession,
+ * specialization, or source the payload does not list is ignored like any other junk value.
+ */
+export function parseCraftsQuery(search: string, meta: CraftsMeta): CraftsQuery | null {
+  const params = new URLSearchParams(search);
+  if (![...params.keys()].some((key) => CRAFTS_KEYS.has(key))) return null;
+  const picked = (raw: string | null, allowed: readonly string[]): string | null => (raw !== null && allowed.includes(raw) ? raw : null);
+  const sortBy = one(params, "sort", CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY.sortBy);
+  return {
+    search: params.get("q") ?? "",
+    profession: picked(params.get("prof"), meta.professions),
+    skillMin: wholeNumber(params.get("skill_min")),
+    skillMax: wholeNumber(params.get("skill_max")),
+    demand: one(params, "demand", CRAFT_DEMAND_GATES, DEFAULT_CRAFTS_QUERY.demand),
+    profitableOnly: params.get("profit") !== "0", // only switching it off is written
+    showBop: params.get("bop") === "1",
+    spec: picked(params.get("spec"), meta.specs),
+    source: picked(params.get("src"), meta.sources),
+    item: positive(params.get("item")),
+    sortBy,
+    sortDir: one(params, "dir", DIRECTIONS, DEFAULT_CRAFT_SORT_DIR[sortBy]),
+    columns: parseFilterState(params, CRAFTS_FILTERS),
+  };
+}
+
+/** The canonical `?…` for a `/crafts` state (empty string for the default view); `parseCraftsQuery` reads it back. */
+export function craftsSearch(query: CraftsQuery): string {
+  const params = new URLSearchParams();
+  if (query.search) params.set("q", query.search);
+  if (query.profession) params.set("prof", query.profession);
+  if (query.skillMin !== null) params.set("skill_min", String(query.skillMin));
+  if (query.skillMax !== null) params.set("skill_max", String(query.skillMax));
+  if (query.demand !== DEFAULT_CRAFTS_QUERY.demand) params.set("demand", query.demand);
+  if (!query.profitableOnly) params.set("profit", "0");
+  if (query.showBop) params.set("bop", "1");
+  if (query.spec) params.set("spec", query.spec);
+  if (query.source) params.set("src", query.source);
+  if (query.item !== null) params.set("item", String(query.item));
+  if (query.sortBy !== DEFAULT_CRAFTS_QUERY.sortBy) params.set("sort", query.sortBy);
+  if (query.sortDir !== DEFAULT_CRAFT_SORT_DIR[query.sortBy]) params.set("dir", query.sortDir);
+  writeFilterState(params, CRAFTS_FILTERS, query.columns);
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** `/crafts?item=<id>`: the Item Detail's Craftable badge lands on the recipes that craft or use the item. */
+export function craftsItemPath(itemId: number): string {
+  return `/crafts?item=${itemId}`;
 }

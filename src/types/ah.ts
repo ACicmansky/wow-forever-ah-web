@@ -226,8 +226,14 @@ export interface CraftMat {
   source: "ah" | "subcraft"; // subcraft = cheaper to make from the recipe pool than to buy
 }
 
-/** A known recipe whose output, sold conservatively, clears its reagent cost (and deposit on gear). */
+/**
+ * A known recipe whose output, sold conservatively, clears its reagent cost (and deposit on gear). The optional
+ * `boe` / `deposit` ride along since the `crafts` exporter (`tools/ah_crafts.py`) took over the math:
+ * `boe` `1` BoE / commodity, `0` BoP, `-1` unverified custom item; `deposit` copper, `-1` unknown.
+ */
 export interface CraftDeal {
+  boe?: 1 | 0 | -1;
+  deposit?: number;
   recipe_id: string;
   output_item_id: number;
   name: string;
@@ -255,6 +261,78 @@ export interface DealsPayload {
   buy_resell: BuyResellDeal[];
   disenchant: DisenchantDeal[];
   crafts: CraftDeal[];
+}
+
+/** Where a reagent was priced: the AH going price, a known vendor price, or a cheaper in-profession sub-craft. */
+export type CraftMatSource = "ah" | "vendor" | "subcraft";
+
+/**
+ * `recipes[i]` of KV key `crafts` (`tools/ah_crafts.py`):
+ * `[spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], ...],
+ * pattern_id, source_mask, spec_idx, boe]` — indices into the payload's `professions` / `categories` / `specs`, the
+ * skill bands (`req` orange, then yellow / green / gray at `y` / `g` / `gr`), a bit per `sources` kind, and `boe`
+ * `1` BoE / commodity, `0` BoP, `-1` unverified. Every unknown is `-1`, never `null`.
+ */
+export type CraftRecipeRow = [
+  spell_id: number,
+  output_item_id: number,
+  output_qty: number,
+  prof_idx: number,
+  req: number,
+  y: number,
+  g: number,
+  gr: number,
+  cat_idx: number,
+  quality: number,
+  item_level: number,
+  reagents: [reagent_id: number, qty: number][],
+  pattern_id: number,
+  source_mask: number,
+  spec_idx: number,
+  boe: 1 | 0 | -1,
+];
+
+/**
+ * `eval[i]` of KV key `crafts`, aligned 1:1 with `recipes`:
+ * `[spell_id, mat_cost, sale_price, deposit, net_profit, margin_x10, demand_idx, sold_day_x10, dos_x10, sell_hour,
+ * sell_pct_x10, depth_cap, [[reagent_idx, unit_price, mat_source_idx], ...]]` — `-1` for every unknown (a recipe
+ * whose reagents do not all price is `[spell_id, -1 × 11, []]`). `demand_idx` `0` LOW · `1` MED · `2` HIGH; the
+ * `_x10` fields are tenths; `reagent_idx` points into `recipes[i].reagents`, `mat_source_idx` into `mat_sources`.
+ */
+export type CraftEvalRow = [
+  spell_id: number,
+  mat_cost: number,
+  sale_price: number,
+  deposit: number,
+  net_profit: number,
+  margin_x10: number,
+  demand_idx: number,
+  sold_day_x10: number,
+  dos_x10: number,
+  sell_hour: number,
+  sell_pct_x10: number,
+  depth_cap: number,
+  reagents: [reagent_idx: number, unit_price: number, mat_source_idx: number][],
+];
+
+/**
+ * KV key `crafts`: every tracked recipe priced once against the catalog (profitable or not), compact arrays,
+ * `-1` for every unknown. Item names / icons / supply are joined client-side from `catalog` by item id.
+ */
+export interface CraftsPayload {
+  schema_version: 1;
+  generated_at: GeneratedAt;
+  latest_snapshot_ts: number;
+  house_id: number;
+  catalog_hash: string;
+  professions: string[];
+  categories: string[];
+  specs: string[];
+  sources: string[]; // `vendor`, `drop`, `quest`, `trainer`, `favor`, `craft`, `fish` — bit `1 << i` of `source_mask`
+  mat_sources: CraftMatSource[]; // `ah`, `vendor`, `subcraft`
+  vendor_prices: Record<string, number>; // "<item_id>" → base vendor price in copper (no reputation discount)
+  recipes: CraftRecipeRow[];
+  eval: CraftEvalRow[];
 }
 
 /** A fired alert — `_alert_payload` in `tools/ah_alerts.py` plus the rule-specific detail keys. */
