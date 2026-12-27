@@ -343,8 +343,10 @@ test("Clear all clears the active search chip alongside column chips; rapid sear
     origReplace(data, unused, url);
     if (!injected && String(url) === "?q=d&prof=Leatherworking") {
       injected = true;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "de");
-      search.dispatchEvent(new window.Event("input", { bubbles: true }));
+      queueMicrotask(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "de");
+        search.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
     }
   });
   try {

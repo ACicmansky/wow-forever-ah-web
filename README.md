@@ -64,7 +64,7 @@ Worker never parses them) with `Cache-Control: public, max-age=60` when public a
 | `GET /api/market/ops` | `ops` | the public freshness summary only (`schema_version`, `generated_at`, `latest_snapshot_ts`, `houses`, `item_count`), redacted at the edge |
 | `GET /api/market/catalog` | `catalog` | `{schema_version: 1, generated_at, icon_base_url?, cols, rows}` — one row per item, 26 positional columns (`CATALOG_COLS` in `src/types/ah.ts`): 20 core, 4 optional timing, `median_24h` (exact median of `min_price` over the trailing 24 h priced bars, `number \| null`), `icon` (Blizzard render-CDN stem such as `"132889"`, a full `https://render.worldofwarcraft.com/...` URL when off-template, or `null`). `icon_base_url` is `https://render.worldofwarcraft.com/forever-{region}/icons/56`; older snapshots lack the trailing columns and the envelope field, which resolve to `null` |
 | `GET /api/market/deals` | `deals` | the public deals board (`schema_version: 1`): `generated_at`, `latest_snapshot_ts`, `house_id`, `counts {buy_resell, disenchant, crafts, recipes}`, and three ranked lists — `buy_resell` (liquid items under the vendor floor or ≥ 8 % under their 7-day median; `ref_kind` `vendor_floor` \| `median_7d`, `net_profit` / `margin_pct` after the 5 % AH cut, `is_instant_buy`, best buy/sell windows), `disenchant` (`de_value`, `mats [{item_id, name, chance, avg_qty, unit_price, expected_value}]`), `crafts` (`recipe_id`, `profession`, `mat_cost`, `sale_price`, `mats [{item_id, name, qty, unit_price, source: ah \| subcraft}]`). `404 {"error":"not_found","key":"deals"}` until the next hourly export publishes it |
-| `GET /api/market/crafts` | `crafts` | the deterministic crafts snapshot (`schema_version: 1`, compact arrays, `-1` for every unknown, never `null`): `generated_at`, `latest_snapshot_ts`, `house_id`, `catalog_hash`, `professions`, `specs`, `sources`, `mat_sources`, `vendor_prices`, and one row per tracked recipe — `recipes[i] = [spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], …], pattern_id, source_mask, spec_idx, boe]` and `eval[i]` (same order) `= [spell_id, mat_cost, sale_price, deposit, net_profit, margin_x10, demand_idx, sold_day_x10, dos_x10, sell_hour, sell_pct_x10, depth_cap, [[reagent_idx, unit_price, mat_source_idx], …]]`; profitable or not, so the board filters client-side. `*_x10` fields are × 10; `deposit = -1` is *unknown* (an equippable Blizzard's static API does not know), never a pretend `0`; `boe` is `1` BoE / `0` BoP / `-1` unverified. `404 {"error":"not_found","key":"crafts"}` until the next hourly export publishes it |
+| `GET /api/market/crafts` | `crafts` | the deterministic crafts snapshot (`schema_version: 1`, compact arrays, `-1` for every unknown, never `null`): `generated_at`, `latest_snapshot_ts`, `house_id`, `catalog_hash`, `professions`, `categories`, `specs`, `sources`, `mat_sources`, `vendor_prices`, and one row per tracked recipe — `recipes[i] = [spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], …], pattern_id, source_mask, spec_idx, boe]` and `eval[i]` (same order) `= [spell_id, mat_cost, sale_price, deposit, net_profit, margin_x10, demand_idx, sold_day_x10, dos_x10, sell_hour, sell_pct_x10, depth_cap, [[reagent_idx, unit_price, mat_source_idx], …]]`; profitable or not, so the board filters client-side. `*_x10` fields are × 10; `deposit = -1` is *unknown* (an equippable Blizzard's static API does not know), never a pretend `0`; `boe` is `1` BoE / `0` BoP / `-1` unverified. `404 {"error":"not_found","key":"crafts"}` until the next hourly export publishes it |
 | `GET /api/market/items/:shard` | `items:0`…`items:15` | `{schema_version: 1, shard, generated_at, timestamps, cols, bars: {"<item_id>": [[ts_idx, min, low30, med, supply, sold_low, relist], …]}, books: {"<item_id>": [[unit_price, qty], …]}}`; `shard = item_id % 16`, anything but `0`…`15` is `400 {"error":"invalid_shard"}` |
 | `GET /api/market/tooltip` | `tooltip_lua` | the pre-rendered gzipped Lua table for the ForeverAHTooltip addon, `text/plain; charset=utf-8` |
 
@@ -165,7 +165,7 @@ form, `dir` is left out when it is the column's own first-click direction):
 | --- | --- |
 | `q` | search: output name, output item ID, or any reagent's name / ID |
 | `prof` | profession (one of the payload's `professions`) |
-| `skill_min`, `skill_max` | required-skill interval (whole numbers) |
+| `skill_min`, `skill_max` | required-skill interval (non-negative whole numbers) |
 | `demand` | `high` \| `med+` (default) \| `all` |
 | `profit` | `0` turns **Profitable only** off (default on) |
 | `bop` | `1` shows BoP outputs (default hidden) |
@@ -190,7 +190,7 @@ Blizzard's data cannot confirm is BoE — it still had to pass the liquid gate),
 not deducted; the craft's net is therefore slightly optimistic).
 
 **What the prices mean (vendor-price disclosure).** Each reagent costs the cheapest of its AH going price (`low30`, else
-`min_price`), a known **base vendor price** (the catalog's `vendor_prices`, i.e. Blizzard's `purchase_price` for the
+`min_price`), a known **base vendor price** (the crafts payload's `vendor_prices`, i.e. Blizzard's `purchase_price` for the
 curated vendor-reagent list — **no reputation discount**: an Honored crafter pays 10 % less, so a vendor-bought craft
 is a touch more profitable for them), or a **sub-craft from the recipe's own profession only** (a Leatherworker buys
 Essence of Water rather than pretending to transmute it; **cooldown recipes never count as a source**). The output sells
@@ -219,9 +219,9 @@ added to the header, so the table never grows. The control matches the column's 
 | Column type | Control | Applies |
 | --- | --- | --- |
 | Money (Low30, Min, 7d Med, Buy At, DE Value, Mat Cost, Net Profit …) | Min / Max typed as WoW money: `50s`, `2g 50s`, `12s 30c`, `1.5g`, `500c`, or a plain number meaning gold (`10` = `10g`) | on **Apply** or Enter; anything else (negative, mixed-up units) gets an inline error |
-| Number (Supply, Sold/day, DoS, iLvl, Relist) | Min / Max; whole numbers only where the column counts | on **Apply** or Enter |
+| Number (Supply, Sold/day, DoS, iLvl, Relist, Skill, Depth Cap) | Min / Max; whole numbers only where the column counts (`Skill` is non-negative) | on **Apply** or Enter |
 | Percent (vs 7d, Discount, Margin) | Min / Max, negative allowed | on **Apply** or Enter |
-| Verdict, Demand, Profession, Reference (Vendor Floor / 7d Median) | checkboxes | at once |
+| Verdict, Demand, Profession, Specialization, Pattern source, Reference (Vendor Floor / 7d Median) | checkboxes (on Crafts, Profession / Specialization / Pattern source act as single-select: picking another replaces the current one) | at once |
 | Best Buy / Best Sell | **Active now** and **Has timing** toggles, plus a % range where the column has one | toggles at once, the range on **Apply** |
 | Item / Craft | text | as you type |
 | Materials / Reagents | text — matches any material's or reagent's name or item ID | as you type |
@@ -253,7 +253,7 @@ is, how the verdict is computed); an item cell shows the card for its board — 
 quality-colored name, `#id · kind`, the verdict sentence, Now / Min with a `bait?` mark, the 24 h and 7-day
 medians with ±%, the vendor price, the best buy & sell windows, supply, sold/day, DoS, relist, and demand; on
 Deals the buy-at → reference → profit line, the disenchant breakdown, or the craft's material cost → sale with its
-top reagents.
+top reagents; on Crafts see [Crafts board](#crafts-board).
 
 **Resizing, hiding columns, and the top scrollbar.** Every data column header has a resize handle on its right
 edge (`role="separator"`): drag it with the pointer, nudge it with ← → (Shift steps four times further), or
@@ -378,8 +378,8 @@ src/lib/columnFilters.ts         per-column filter engine: money / number / pct 
 src/lib/floating.ts              placement for the anchored popover and the cursor-following tooltip: clamp + flip inside the viewport (pure geometry)
 src/lib/tablePrefs.ts            per-table column preferences (hidden columns, custom widths) in localStorage `faht_web_table_prefs_v1`, fail-safe with session-memory fallback
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
-src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
-src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
+src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops/crafts calls
+src/lib/market.ts                cached catalog/shard/deals/crafts fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
 src/lib/deals.ts                 Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
 src/lib/crafts.ts                Crafts board engine: payload ⇄ typed CraftRow join with the catalog, the honest default gates, filters / sort / columns / chips, money and skill-band helpers (pure, no fetches)
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line

@@ -239,7 +239,7 @@ export const DEFAULT_CRAFT_SORT_DIR: Record<CraftSortKey, SortDir> = {
 };
 
 export interface CraftsQuery {
-  /** Output item name, item ID, or any reagent name — the search box, shared with the Craft column's funnel. */
+  /** Output item name, item ID, or any reagent name / ID — the search box, shared with the Craft column's funnel. */
   search: string;
   profession: string | null;
   /** The skill interval on `req`: `250`–`300` for a 300/300 crafter. */
@@ -408,7 +408,7 @@ export function craftChips(query: CraftsQuery, meta: CraftsMeta) {
 
 /**
  * `rows` that pass the query: the honest gates (BoP, proven demand, profitable only), the item focus, the
- * search (output name, item ID, or any reagent name), then every column filter.
+ * search (output name, item ID, or any reagent name / ID), then every column filter.
  */
 export function filterCrafts(rows: readonly CraftRow[], query: CraftsQuery, meta: CraftsMeta, nowUtcHour = new Date().getUTCHours()): CraftRow[] {
   const raw = query.search.trim().toLowerCase();
