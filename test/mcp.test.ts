@@ -470,14 +470,16 @@ test("KV payloads are cached per isolate for 60s, missing keys are never cached,
 
     expect(await failure(env, "find_deals")).toContain('KV key "deals" is missing');
     expect(reads).toEqual(["deals"]);
+    store.set("deals", await gzipJson({}));
+    expect((await read(await request(env, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_deals", arguments: {} } }))).error.code).toBe(-32603);
     store.set("deals", DEALS_GZ);
     expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
     expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
-    expect(reads).toEqual(["deals", "deals"]);
+    expect(reads).toEqual(["deals", "deals", "deals"]);
 
     vi.advanceTimersByTime(60_000);
     expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
-    expect(reads).toEqual(["deals", "deals", "deals"]);
+    expect(reads).toEqual(["deals", "deals", "deals", "deals"]);
 
     store.set("crafts", CRAFTS_GZ);
     store.set("catalog", CATALOG_GZ);
@@ -487,7 +489,19 @@ test("KV payloads are cached per isolate for 60s, missing keys are never cached,
     for (const fn of release) fn();
     expect((await pending).total).toBe(4);
     expect((await data(env, "top_crafts", { profession: "Leatherworking" })).total).toBe(4);
-    expect(reads).toEqual(["deals", "deals", "deals", "crafts", "catalog"]);
+    expect(reads).toEqual(["deals", "deals", "deals", "deals", "crafts", "catalog"]);
+
+    const badEnvStore = new Map<string, ArrayBuffer>([
+      ["catalog", await gzipJson([1, 2, 3])],
+      ["crafts", await gzipJson({})],
+    ]);
+    const badEnv = { AH_KV: { get: async (key: string) => badEnvStore.get(key) ?? null } as unknown as KVNamespace, PUBLIC_MARKET: "true" };
+    expect((await read(await request(badEnv, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_items", arguments: { q: "thorium" } } }))).error.code).toBe(-32603);
+    expect((await read(await request(badEnv, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "top_crafts", arguments: {} } }))).error.code).toBe(-32603);
+    badEnvStore.set("catalog", CATALOG_GZ);
+    badEnvStore.set("crafts", CRAFTS_GZ);
+    expect((await data(badEnv, "search_items", { q: "thorium" })).total).toBe(2);
+    expect((await data(badEnv, "top_crafts", { profession: "Leatherworking" })).total).toBe(4);
   } finally {
     vi.useRealTimers();
   }

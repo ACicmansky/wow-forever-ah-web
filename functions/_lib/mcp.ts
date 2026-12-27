@@ -1,11 +1,10 @@
 /**
  * The read-only tools behind `POST /api/market/mcp` — a stateless Streamable-HTTP MCP server (JSON-RPC 2.0)
- * over the live `catalog`, `crafts`, and `deals` KV keys. Each call gunzips and parses what it needs (the
- * Worker's only parsed KV reads besides `ops`), scans the compact rows in place, and materializes only the
- * rows it returns. Money is integer copper; every `*_copper` field rides with a `g/s/c` string. No writes,
- * no external calls.
+ * over the live `catalog`, `crafts`, and `deals` KV keys. Parsed payloads are cached per isolate for 60s (the
+ * Worker's only parsed KV reads besides `ops`), scanned in place, and materialized only for the rows returned.
+ * Money is integer copper; every `*_copper` field rides with a `g/s/c` string. No writes, no external calls.
  */
-import { readGzipJson } from "./kv";
+import { InvalidKvPayload, readGzipJson } from "./kv";
 import type { CatalogPayload, CraftEvalRow, CraftsPayload, DealsPayload, DemandConfidence } from "../../src/types/ah";
 import { formatMoney } from "../../src/lib/money";
 import { DEFAULT_ICON_BASE_URL, resolveIconUrl } from "../../src/lib/icons";
@@ -173,33 +172,30 @@ const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text
 const fail = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
 const kvCache = new WeakMap<KV, Map<string, { value: unknown; expiresAt: number }>>();
+const hasArrays = (value: unknown, keys: readonly string[]): boolean =>
+  isRecord(value) && keys.every((key) => Array.isArray(value[key]));
 
-async function readCached(kv: KV, key: string): Promise<unknown> {
+async function readCached<T>(kv: KV, key: string, requiredArrays: readonly string[]): Promise<T | null> {
   const now = Date.now();
   let entries = kvCache.get(kv);
   const hit = entries?.get(key);
-  if (hit && hit.expiresAt > now) return hit.value;
+  if (hit && hit.expiresAt > now) return hit.value as T;
   entries?.delete(key);
   const value = await readGzipJson(kv, key);
-  if (value !== null) {
-    if (!entries) {
-      entries = new Map();
-      kvCache.set(kv, entries);
-    }
-    entries.set(key, { value, expiresAt: now + KV_CACHE_TTL_MS });
+  if (value === null) return null;
+  if (!hasArrays(value, requiredArrays)) throw new InvalidKvPayload(key);
+  if (!entries) {
+    entries = new Map();
+    kvCache.set(kv, entries);
   }
-  return value;
+  entries.set(key, { value, expiresAt: now + KV_CACHE_TTL_MS });
+  return value as T;
 }
 
-async function loadCatalog(kv: KV): Promise<CatalogPayload | null> {
-  return (await readCached(kv, "catalog")) as CatalogPayload | null;
-}
-async function loadCrafts(kv: KV): Promise<CraftsPayload | null> {
-  return (await readCached(kv, "crafts")) as CraftsPayload | null;
-}
-async function loadDeals(kv: KV): Promise<DealsPayload | null> {
-  return (await readCached(kv, "deals")) as DealsPayload | null;
-}
+const loadCatalog = (kv: KV) => readCached<CatalogPayload>(kv, "catalog", ["cols", "rows"]);
+const loadCrafts = (kv: KV) =>
+  readCached<CraftsPayload>(kv, "crafts", ["recipes", "eval", "professions", "specs", "categories", "mat_sources"]);
+const loadDeals = (kv: KV) => readCached<DealsPayload>(kv, "deals", ["buy_resell", "disenchant", "crafts"]);
 
 interface PriceFields {
   min_copper: number;
