@@ -16,11 +16,16 @@ import { placeTooltip } from "../../lib/floating";
 const finePointer = (): boolean =>
   typeof window === "undefined" || typeof window.matchMedia !== "function" || !window.matchMedia("(pointer: coarse)").matches;
 
-export function useHoverTooltip(content: ReactNode) {
+export function useHoverTooltip(content: ReactNode, wide = false) {
   const nodeRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
   const on = Boolean(content) && finePointer(); // no hint, no tooltip box
+
+  // Content that goes empty while hovered (a row expanded, showing the same facts inline) closes the open box.
+  useEffect(() => {
+    if (!on) setAnchor(null);
+  }, [on]);
 
   // Rendered first (hidden) so it can be measured, then positioned — all before the browser paints.
   useLayoutEffect(() => {
@@ -61,7 +66,7 @@ export function useHoverTooltip(content: ReactNode) {
   // Portaled past every stacking context; rendered wherever the caller places it (outside any button).
   const tooltip = anchor && typeof document !== "undefined"
     ? createPortal(
-        <div ref={nodeRef} role="tooltip" className={`mkt-tooltip${style ? "" : " mkt-tooltip-placing"}`} style={style ?? undefined}>
+        <div ref={nodeRef} role="tooltip" className={`mkt-tooltip${wide ? " mkt-tooltip-wide" : ""}${style ? "" : " mkt-tooltip-placing"}`} style={style ?? undefined}>
           {content}
         </div>,
         document.body,
@@ -70,9 +75,9 @@ export function useHoverTooltip(content: ReactNode) {
   return { handlers, tooltip };
 }
 
-/** A wrapper element that shows `content` in the tooltip while hovered or focused. */
-export function HoverTooltip({ content, className = "", children }: { content: ReactNode; className?: string; children: ReactNode }) {
-  const { handlers, tooltip } = useHoverTooltip(content);
+/** A wrapper element that shows `content` in the tooltip while hovered or focused; `wide` suits a denser card (a full breakdown). */
+export function HoverTooltip({ content, className = "", wide = false, children }: { content: ReactNode; className?: string; wide?: boolean; children: ReactNode }) {
+  const { handlers, tooltip } = useHoverTooltip(content, wide);
   return (
     <div className={className} {...handlers}>
       {children}

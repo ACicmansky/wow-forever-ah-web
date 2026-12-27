@@ -6,6 +6,7 @@ import {
   catalogIconBaseUrl,
   deltaPct,
   fetchCatalog,
+  fetchCrafts,
   fetchItemShard,
   formatDeltaPct,
   formatRate,
@@ -15,9 +16,12 @@ import {
   vendorAhFloor,
 } from "../lib/market";
 import type { ChartRange } from "../lib/market";
+import { UNKNOWN, craftsForItem, craftName, depthCap, marginPct } from "../lib/crafts";
+import type { CraftRow } from "../lib/crafts";
+import { formatDealPct } from "../lib/deals";
 import { Link, useRouter } from "../lib/router";
 import { isStarred, toggleStarred } from "../lib/starred";
-import { chartRangePath, parseChartRange } from "../lib/url";
+import { chartRangePath, craftsItemPath, parseChartRange } from "../lib/url";
 import { describeVerdict, effectivePrice, verdictFor, verdictTone } from "../lib/verdict";
 import type { CatalogItem, ItemShardPayload } from "../types/ah";
 import { ItemIcon } from "../components/ItemIcon";
@@ -329,6 +333,8 @@ export function ItemDetail({ id }: { id: string }) {
         )}
       </section>
 
+      <CraftableCallout itemId={itemId} />
+
       <BestTimesCard bars={bars} timestamps={timestamps} fallback={item} />
 
       {state.shardError ? (
@@ -349,5 +355,82 @@ export function ItemDetail({ id }: { id: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * "Craftable": the crafts snapshot has a recipe for this item (priced: reagents → sale → net) or uses it as a
+ * reagent. Lazy and non-blocking — the page never waits on it — and silent when there is no snapshot yet (a
+ * 404 before the collector's first export) or nothing matches.
+ */
+export function CraftableCallout({ itemId }: { itemId: number }) {
+  const [facts, setFacts] = useState<{ crafted: CraftRow[]; usedIn: CraftRow[] } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setFacts(null);
+    void Promise.allSettled([fetchCrafts(), fetchCatalog()]).then(([crafts, catalog]) => {
+      if (!alive || crafts.status !== "fulfilled") return;
+      setFacts(craftsForItem(crafts.value, catalog.status === "fulfilled" ? catalog.value : [], itemId));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [itemId]);
+
+  if (!facts || (facts.crafted.length === 0 && facts.usedIn.length === 0)) return null;
+  const best = facts.crafted[0];
+  const priced = best !== undefined && best.netProfit !== UNKNOWN;
+  const margin = priced ? marginPct(best) : null;
+  const cap = priced ? depthCap(best) : null;
+  return (
+    <section className="mkt-craftable" aria-label="Craftable">
+      <span className="mkt-craftable-icon">Craftable</span>
+      {best ? (
+        <>
+          <span className="mkt-craftable-line num">
+            {facts.crafted.length === 1 ? "Recipe" : `Best of ${facts.crafted.length} recipes`}: <strong>{best.profession}</strong>
+            {best.req !== UNKNOWN && <span className="muted">(skill {best.req})</span>}
+            {best.spec && <span className="muted">· {best.spec}</span>}
+            {priced && (
+              <>
+                <span className="muted">·</span>
+                <span>
+                  reagents <Money copper={best.matCost} />
+                </span>
+                <span className="muted">→ sells</span>
+                <span>
+                  <Money copper={best.salePrice} />
+                  {best.outputQty > 1 && ` × ${best.outputQty}`}
+                </span>
+                <span className="muted">·</span>
+                <strong className={best.netProfit > 0 ? "mkt-deals-profit" : best.netProfit < 0 ? "mkt-craft-loss" : undefined}>
+                  net <Money copper={best.netProfit} />
+                </strong>
+                {margin !== null && <span className="muted">{formatDealPct(margin)}</span>}
+                <span className="muted">· {best.demand ?? "—"} demand</span>
+                {cap !== null && <span className="muted">· depth cap {cap.toLocaleString()}</span>}
+              </>
+            )}
+            {best.boe === -1 && <span className="mkt-badge mkt-craft-unverified" title="Custom Forever item: Blizzard's data cannot verify that it binds when equipped">Unverified</span>}
+            {best.boe === 0 && <span className="mkt-badge mkt-craft-bop" title="Binds when picked up — never sold on the AH">BoP</span>}
+            {priced && best.deposit === UNKNOWN && <span className="mkt-badge mkt-craft-deposit-unknown" title="Deposit unknown: not deducted">Deposit ?</span>}
+          </span>
+          {facts.usedIn.length > 0 && (
+            <span className="muted">
+              Also a reagent in {facts.usedIn.length} craft{facts.usedIn.length === 1 ? "" : "s"}.
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="mkt-craftable-line">
+          Reagent in {facts.usedIn.length} craft{facts.usedIn.length === 1 ? "" : "s"}: {facts.usedIn.slice(0, 4).map((row) => craftName(row)).join(", ")}
+          {facts.usedIn.length > 4 ? ", …" : ""}
+        </span>
+      )}
+      <Link to={craftsItemPath(itemId)} className="mkt-craftable-link">
+        Open in Crafts board →
+      </Link>
+    </section>
   );
 }

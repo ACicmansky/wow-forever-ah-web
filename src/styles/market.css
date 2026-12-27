@@ -653,6 +653,11 @@
     0 14px 34px rgba(0, 0, 0, 0.7);
 }
 
+/* The full breakdown card opts into a wider box (HoverTooltip `wide`) */
+.mkt-tooltip-wide {
+  max-width: min(26rem, calc(100vw - 1rem));
+}
+
 .mkt-tooltip-placing {
   visibility: hidden;
   left: 0;
@@ -1789,6 +1794,268 @@ td.mkt-col-resized .mkt-item-link {
   border: 1px solid rgba(192, 116, 255, 0.28);
 }
 
+/* The Crafts board (/crafts): expandable rows, skill bands, badges, the inline breakdown, the money bound */
+.mkt-crafts-table tbody tr {
+  cursor: default;
+}
+
+.mkt-crafts-table th {
+  padding: 0;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mkt-craft-expand {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.mkt-craft-expand:hover,
+.mkt-craft-expand[aria-expanded="true"] {
+  color: var(--gold-bright);
+  background: rgba(212, 165, 72, 0.12);
+}
+
+.mkt-craft-expand:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 1px;
+}
+
+/* The expanded breakdown under a row: the tooltip's card, static, inside the table */
+.mkt-craft-detail > td {
+  padding: 0 0.75rem 0.8rem 2.5rem;
+  background: rgba(212, 165, 72, 0.05);
+  white-space: normal;
+  cursor: default;
+}
+
+/* The expanded breakdown under a row: the tooltip's card, static, inside the table. Sticky and viewport-wide, so it
+   stays readable however far the wide table is scrolled sideways (its cell spans every column). */
+.mkt-tip-inline {
+  position: sticky;
+  left: 0.75rem;
+  width: min(44rem, calc(100vw - 4.5rem));
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 0.84rem;
+}
+
+/* One reagent in the breakdown: its name and source tag, then the math under it */
+.mkt-tip-reagent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.5rem;
+  padding: 0.15rem 0;
+}
+
+.mkt-tip-reagent-name {
+  min-width: 0;
+}
+
+.mkt-tip-reagent-math {
+  grid-column: 1 / -1;
+  font-size: 0.92em;
+}
+
+.mkt-craft-qty {
+  white-space: nowrap;
+}
+
+.mkt-craft-loss {
+  color: #ff8585;
+  font-weight: 600;
+}
+
+.mkt-craft-reagents {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  row-gap: 0.15rem;
+  min-width: 20rem;
+  max-width: 26rem;
+  white-space: normal;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.mkt-craft-reagents li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.mkt-craft-reagents a {
+  color: var(--text);
+}
+
+.mkt-craft-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.mkt-badge.mkt-craft-unverified {
+  background: rgba(245, 179, 66, 0.16);
+  color: var(--amber);
+  border: 1px solid rgba(245, 179, 66, 0.4);
+}
+
+.mkt-badge.mkt-craft-bop {
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.mkt-badge.mkt-craft-deposit-unknown,
+.mkt-craft-deposit-unknown {
+  background: transparent;
+  color: var(--amber);
+  border: 1px dashed rgba(245, 179, 66, 0.45);
+}
+
+.mkt-craft-deposit-unknown {
+  padding: 0;
+  font-size: inherit;
+  font-weight: 500;
+}
+
+/* Recipe difficulty: the skill bands, and the band a recipe sits in at the crafter's own (max) skill */
+.mkt-skill-bands {
+  white-space: nowrap;
+}
+
+.mkt-skill-orange,
+.mkt-skill.mkt-skill-orange {
+  color: #ff8585;
+}
+
+.mkt-skill-yellow,
+.mkt-skill.mkt-skill-yellow {
+  color: #ffd940;
+}
+
+.mkt-skill-green,
+.mkt-skill.mkt-skill-green {
+  color: var(--green);
+}
+
+.mkt-skill-gray,
+.mkt-skill.mkt-skill-gray {
+  color: var(--muted);
+}
+
+.mkt-skill-at {
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: rgba(212, 165, 72, 0.5);
+  text-underline-offset: 2px;
+}
+
+.mkt-skill-now {
+  margin-left: 0.35rem;
+  font-weight: 600;
+}
+
+.mkt-skill.mkt-skill-unlearned {
+  color: #ff8585;
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.mkt-skill-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.mkt-skill-inputs input,
+.mkt-money-field input {
+  width: 5.6rem;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.86rem;
+  border-radius: 8px;
+}
+
+.mkt-money-field {
+  display: inline-grid;
+  gap: 0.15rem;
+}
+
+.mkt-money-field input {
+  width: 7rem;
+}
+
+.mkt-craft-notes {
+  margin: 0;
+  padding: 0 0.15rem;
+  font-size: 0.82rem;
+}
+
+/* The Known Crafts tab's link to the full board */
+.mkt-deals-cta {
+  margin: 0;
+  padding: 0 0.15rem;
+  font-size: 0.86rem;
+}
+
+/* Item Detail: the Craftable callout */
+.mkt-craftable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  border: 1px solid rgba(212, 165, 72, 0.35);
+  border-left: 3px solid var(--gold-bright);
+  background: linear-gradient(90deg, rgba(212, 165, 72, 0.1), rgba(212, 165, 72, 0) 60%), var(--bg);
+}
+
+.mkt-craftable-icon {
+  color: var(--gold-bright);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mkt-craftable-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.4rem;
+}
+
+.mkt-craftable-link {
+  margin-left: auto;
+  white-space: nowrap;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--gold-bright);
+}
+
+.mkt-craftable-link:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
   .mkt-controls {
     padding: 0.7rem;
@@ -1848,5 +2115,13 @@ td.mkt-col-resized .mkt-item-link {
 
   .mkt-deals-mat-list {
     min-width: 14rem;
+  }
+
+  .mkt-craft-detail > td {
+    padding-left: 0.75rem;
+  }
+
+  .mkt-craftable-link {
+    margin-left: 0;
   }
 }

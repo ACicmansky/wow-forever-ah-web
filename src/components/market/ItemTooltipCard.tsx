@@ -7,6 +7,19 @@ import type { ReactNode } from "react";
 import type { BuyResellDeal, CatalogItem, CraftDeal, DisenchantDeal } from "../../types/ah";
 import { formatDealPct } from "../../lib/deals";
 import {
+  UNKNOWN,
+  ahCut,
+  craftName,
+  craftSourceLabel,
+  depthCap,
+  dosDays,
+  marginPct,
+  sellPct,
+  skillBand,
+  soldPerDay,
+  type CraftRow,
+} from "../../lib/crafts";
+import {
   BAIT_LOW30_RATIO,
   deltaClass,
   deltaPct,
@@ -230,6 +243,11 @@ export function CraftTooltipCard({ deal, windowLabels, iconBaseUrl }: { deal: Cr
         <TipRow label="Sale">
           <Money copper={deal.sale_price} />
         </TipRow>
+        {deal.deposit !== undefined && (
+          <TipRow label="Deposit">
+            <Deposit deposit={deal.deposit} />
+          </TipRow>
+        )}
         <TipRow label="Net Profit" tone="mkt-deals-profit">
           <Money copper={deal.net_profit} />
         </TipRow>
@@ -250,6 +268,177 @@ export function CraftTooltipCard({ deal, windowLabels, iconBaseUrl }: { deal: Cr
           {deal.mats.length > MATS_SHOWN && <span className="muted">+{deal.mats.length - MATS_SHOWN} more</span>}
         </TipSection>
       )}
+    </TipCard>
+  );
+}
+
+/** `Req 250 · Yellow 275 · Green 300 · Gray 325` in the difficulty colours, and the band at the crafter's own skill. */
+export function SkillBands({ req, yellow, green, gray, skill }: { req: number; yellow: number; green: number; gray: number; skill?: number | null }) {
+  if (req === UNKNOWN) return <>—</>;
+  const band = skill !== null && skill !== undefined ? skillBand(req, yellow, green, gray, skill) : null;
+  const at = (value: number, color: "orange" | "yellow" | "green" | "gray", label: string) =>
+    value > 0 ? (
+      <span className={`mkt-skill-${color}${band === color ? " mkt-skill-at" : ""}`}>
+        {label} {value}
+      </span>
+    ) : null;
+  return (
+    <span className="mkt-skill-bands">
+      {at(req, "orange", "Req")}
+      {yellow > 0 && (
+        <>
+          {" "}· {at(yellow, "yellow", "Yellow")}
+        </>
+      )}
+      {green > 0 && (
+        <>
+          {" "}· {at(green, "green", "Green")}
+        </>
+      )}
+      {gray > 0 && (
+        <>
+          {" "}· {at(gray, "gray", "Gray")}
+        </>
+      )}
+      {band && (
+        <span className={`mkt-skill-${band} mkt-skill-at mkt-skill-now`}>
+          {" "}· {band} at {skill}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The deposit line: copper, `none`, or the unknown marker (never a pretend 0). */
+function Deposit({ deposit }: { deposit: number }) {
+  if (deposit === UNKNOWN) {
+    return (
+      <span className="mkt-craft-deposit-unknown" title="Deposit unknown: a custom item Blizzard's static API does not know has no vendor sell price, so the expected deposit cannot be estimated and is not deducted">
+        unknown — not deducted
+      </span>
+    );
+  }
+  return deposit > 0 ? <Money copper={deposit} /> : <>none</>;
+}
+
+/** The full reagent cost breakdown of a `/crafts` row: recipe facts, the money line by line, every reagent with its source, liquidity. */
+export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; windowLabels: readonly string[]; skill?: number | null }) {
+  const cut = ahCut(row);
+  const net = row.netProfit === UNKNOWN ? null : row.netProfit;
+  const margin = marginPct(row);
+  const cap = depthCap(row);
+  const sold = soldPerDay(row);
+  const dos = dosDays(row);
+  const pct = sellPct(row);
+  const reagentName = (reagent: CraftRow["reagents"][number]) => (reagent.name ? reagent.name : `Item #${reagent.itemId}`);
+  return (
+    <>
+      <TipSection title="Recipe">
+        <TipRow label="Profession">
+          {row.profession || "—"}
+          {row.spec && <span className="mkt-badge mkt-meta-badge">{row.spec}</span>}
+        </TipRow>
+        <TipRow label="Skill">
+          <SkillBands req={row.req} yellow={row.yellow} green={row.green} gray={row.gray} skill={skill} />
+        </TipRow>
+        {(row.itemLevel > 0 || row.outputQty > 1) && (
+          <TipRow label="Output">
+            {row.itemLevel > 0 && <>iLvl {row.itemLevel}</>}
+            {row.itemLevel > 0 && row.outputQty > 1 && " · "}
+            {row.outputQty > 1 && <>{row.outputQty} per craft</>}
+          </TipRow>
+        )}
+        {row.sources.length > 0 && (
+          <TipRow label="Pattern">
+            {row.sources.map(craftSourceLabel).join(", ")}
+            {row.patternId > 0 && ` · #${row.patternId}`}
+          </TipRow>
+        )}
+        {row.category && (
+          <TipRow label="Category">
+            {row.category}
+          </TipRow>
+        )}
+        {row.boe !== 1 && (
+          <TipRow label="Binding">
+            {row.boe === 0 ? "Binds when picked up — never sold on the AH" : "Unverified custom item — binding unknown to Blizzard's data"}
+          </TipRow>
+        )}
+      </TipSection>
+      <TipSection title="Economics">
+        <TipRow label="Mat Cost">
+          {row.matCost === UNKNOWN ? "—" : <Money copper={row.matCost} />}
+        </TipRow>
+        <TipRow label="Sale">
+          {row.salePrice > 0 ? (
+            <>
+              <Money copper={row.salePrice} />
+              {row.outputQty > 1 && <span className="muted"> × {row.outputQty}</span>}
+            </>
+          ) : (
+            <span title="No AH listing or 7-day median for the output: nothing to sell at">— no AH price</span>
+          )}
+        </TipRow>
+        <TipRow label="AH Cut (5%)">{cut === UNKNOWN ? "—" : <Money copper={cut} />}</TipRow>
+        <TipRow label="Deposit">
+          <Deposit deposit={row.deposit} />
+        </TipRow>
+        <TipRow label="Net Profit" tone={net !== null && net > 0 ? "mkt-deals-profit" : undefined}>
+          {net === null ? "—" : <Money copper={net} />}
+        </TipRow>
+        <TipRow label="Margin">{margin === null ? "—" : formatDealPct(margin)}</TipRow>
+        <TipRow label="Depth Cap">
+          {cap === null ? <span title="No reagent is bought off the AH, so supply caps nothing">—</span> : <>{cap.toLocaleString()} craft{cap === 1 ? "" : "s"}</>}
+        </TipRow>
+      </TipSection>
+      <TipSection title="Reagents">
+        {row.reagents.length === 0 && <span className="muted">No reagents listed.</span>}
+        {row.reagents.map((reagent, i) => (
+          <div key={`${reagent.itemId}:${i}`} className="mkt-tip-reagent">
+            <span className="mkt-tip-reagent-name">{reagentName(reagent)}</span>
+            {reagent.source ? (
+              <span className={`mkt-badge ${reagent.source === "vendor" ? "mkt-deals-vendor" : reagent.source === "subcraft" ? "mkt-deals-subcraft" : "mkt-deals-med"}`}>
+                {reagent.source === "ah" ? "AH" : reagent.source === "vendor" ? "Vendor" : "Self-craft"}
+              </span>
+            ) : (
+              <span />
+            )}
+            <span className="mkt-tip-reagent-math num">
+              <span className="muted">#{reagent.itemId} · </span>
+              {reagent.unitPrice === UNKNOWN ? (
+                <span title="This reagent has no AH, vendor, or sub-craft price, so the recipe does not price">— unpriced</span>
+              ) : (
+                <>
+                  <span className="muted">{reagent.qty} ×</span> <Money copper={reagent.unitPrice} /> <span className="muted">=</span>{" "}
+                  <Money copper={reagent.qty * reagent.unitPrice} />
+                </>
+              )}
+            </span>
+          </div>
+        ))}
+      </TipSection>
+      <TipSection title="Liquidity">
+        <TipRow label="Demand">
+          {row.demand ? <Demand value={row.demand} /> : "—"}
+        </TipRow>
+        <TipRow label="Sold/day">{sold !== null ? formatRate(sold) : "—"}</TipRow>
+        <TipRow label="DoS">{dos !== null ? `${dos.toFixed(1)}d` : "—"}</TipRow>
+        <TipRow label="Best Sell">
+          <SellWindow hour={row.sellHour === UNKNOWN ? null : row.sellHour} windowLabels={windowLabels}>
+            {pct !== null ? formatCompactDeltaPct(pct) : ""}
+          </SellWindow>
+        </TipRow>
+      </TipSection>
+    </>
+  );
+}
+
+/** A `/crafts` row: the output, then the full reagent cost breakdown (every reagent, its source tag, the AH cut, the deposit, net, depth cap, skill bands). */
+export function CraftRowTooltipCard({ row, windowLabels, iconBaseUrl, skill }: { row: CraftRow; windowLabels: readonly string[]; iconBaseUrl: string | null; skill?: number | null }) {
+  const binding = row.boe === -1 ? " · Unverified" : row.boe === 0 ? " · BoP" : "";
+  return (
+    <TipCard icon={row.icon} quality={row.quality} name={craftName(row)} itemId={row.outputItemId} subtitle={`Craft · ${row.profession || "—"}${binding}`} iconBaseUrl={iconBaseUrl}>
+      <CraftBreakdown row={row} windowLabels={windowLabels} skill={skill} />
     </TipCard>
   );
 }

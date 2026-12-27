@@ -112,6 +112,23 @@ test("Known Crafts: craft with profession badge, costs, profit, demand / DoS, se
   expect(html.match(/\(subcraft\)/g)).toHaveLength(1);
 });
 
+test("Known Crafts links to the full board, and flags custom items: Unverified when Blizzard cannot confirm BoE, Deposit ? when it is unknown", () => {
+  const html = render({ status: "ready", payload: FIXTURE }, "crafts");
+  expect(html).toContain('href="/crafts"');
+  expect(html).toContain("Open the full Crafts board →");
+  expect(html).not.toContain("Unverified");
+  expect(html).not.toContain("Deposit ?");
+  const flagged = render(
+    { status: "ready", payload: { ...FIXTURE, crafts: FIXTURE.crafts.map((deal, i) => (i === 0 ? { ...deal, boe: -1, deposit: -1 } : deal)) } },
+    "crafts",
+  );
+  expect(flagged.match(/Unverified/g)).toHaveLength(1);
+  expect(flagged.match(/Deposit \?/g)).toHaveLength(1);
+  expect(flagged).toContain("so the deposit is not deducted"); // the badge's own tooltip
+  // An empty board still offers the way out.
+  expect(render({ status: "ready", payload: empty() }, "crafts")).toContain('href="/crafts"');
+});
+
 test("an empty board explains itself — including how many recipes were evaluated for Crafts", () => {
   const buy = render({ status: "ready", payload: empty() });
   expect(buy).toContain("No buy &amp; resell deals right now");

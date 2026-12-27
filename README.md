@@ -6,11 +6,12 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 - **Frontend:** Vite + React + TypeScript, a minimal History-API router, custom WoW Forever CSS (obsidian & gold,
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
-  `catalog`, `deals`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
+  `catalog`, `deals`, `crafts`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
   (no catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
   the validated `config:alerts` write parses JSON).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
-  (keys `ops`, `catalog`, `deals`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`), plus the
+  (keys `ops`, `catalog`, `deals`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`) and `tools/ah_crafts.py`
+  (key `crafts`: every tracked recipe priced once), plus the
   gzipped Lua `tooltip_lua` key published by the collector.
   Catalog rows end with optional trailing columns — the four timing columns `best_buy_hour`, `best_buy_pct`,
   `best_sell_hour`, `best_sell_pct` (see [Best Time to Buy & Sell](#best-time-to-buy--sell)), then `median_24h` and
@@ -24,10 +25,11 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | Path | Access |
 | --- | --- |
 | `/`, `/item/:id`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; when `PUBLIC_MARKET` is off, the client redirects `/` and `/item/:id` to `/login` if it has no session |
-| `/deals` (`?tab=buy_resell\|disenchant\|crafts`), `/crafts` | public Deals board (Buy & Resell · Disenchant Flips · Known Crafts); `/crafts` redirects to `/deals?tab=crafts`. Needs the market to be viewable (public, or a session) |
+| `/deals` (`?tab=buy_resell\|disenchant\|crafts`) | public Deals board (Buy & Resell · Disenchant Flips · Known Crafts); the Known Crafts tab links to the full `/crafts` board. Needs the market to be viewable (public, or a session) |
+| `/crafts` (`?item=<id>` + the filters below) | public **Crafts board**: every tracked recipe priced against the live AH, one deterministic snapshot. Needs the market to be viewable (public, or a session) |
 | `/alerts` | public shell, but the page needs a session: signed-out visitors land on `/login?next=/alerts` and return to it (query kept, e.g. `?add=<id>`) after signing in |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
-| `/api/market/ops`, `/api/market/catalog`, `/api/market/deals`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
+| `/api/market/ops`, `/api/market/catalog`, `/api/market/deals`, `/api/market/crafts`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
 | `/api/admin/ops`, `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
 
 Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
@@ -62,6 +64,7 @@ Worker never parses them) with `Cache-Control: public, max-age=60` when public a
 | `GET /api/market/ops` | `ops` | the public freshness summary only (`schema_version`, `generated_at`, `latest_snapshot_ts`, `houses`, `item_count`), redacted at the edge |
 | `GET /api/market/catalog` | `catalog` | `{schema_version: 1, generated_at, icon_base_url?, cols, rows}` — one row per item, 26 positional columns (`CATALOG_COLS` in `src/types/ah.ts`): 20 core, 4 optional timing, `median_24h` (exact median of `min_price` over the trailing 24 h priced bars, `number \| null`), `icon` (Blizzard render-CDN stem such as `"132889"`, a full `https://render.worldofwarcraft.com/...` URL when off-template, or `null`). `icon_base_url` is `https://render.worldofwarcraft.com/forever-{region}/icons/56`; older snapshots lack the trailing columns and the envelope field, which resolve to `null` |
 | `GET /api/market/deals` | `deals` | the public deals board (`schema_version: 1`): `generated_at`, `latest_snapshot_ts`, `house_id`, `counts {buy_resell, disenchant, crafts, recipes}`, and three ranked lists — `buy_resell` (liquid items under the vendor floor or ≥ 8 % under their 7-day median; `ref_kind` `vendor_floor` \| `median_7d`, `net_profit` / `margin_pct` after the 5 % AH cut, `is_instant_buy`, best buy/sell windows), `disenchant` (`de_value`, `mats [{item_id, name, chance, avg_qty, unit_price, expected_value}]`), `crafts` (`recipe_id`, `profession`, `mat_cost`, `sale_price`, `mats [{item_id, name, qty, unit_price, source: ah \| subcraft}]`). `404 {"error":"not_found","key":"deals"}` until the next hourly export publishes it |
+| `GET /api/market/crafts` | `crafts` | the deterministic crafts snapshot (`schema_version: 1`, compact arrays, `-1` for every unknown, never `null`): `generated_at`, `latest_snapshot_ts`, `house_id`, `catalog_hash`, `professions`, `specs`, `sources`, `mat_sources`, `vendor_prices`, and one row per tracked recipe — `recipes[i] = [spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], …], pattern_id, source_mask, spec_idx, boe]` and `eval[i]` (same order) `= [spell_id, mat_cost, sale_price, deposit, net_profit, margin_x10, demand_idx, sold_day_x10, dos_x10, sell_hour, sell_pct_x10, depth_cap, [[reagent_idx, unit_price, mat_source_idx], …]]`; profitable or not, so the board filters client-side. `*_x10` fields are × 10; `deposit = -1` is *unknown* (an equippable Blizzard's static API does not know), never a pretend `0`; `boe` is `1` BoE / `0` BoP / `-1` unverified. `404 {"error":"not_found","key":"crafts"}` until the next hourly export publishes it |
 | `GET /api/market/items/:shard` | `items:0`…`items:15` | `{schema_version: 1, shard, generated_at, timestamps, cols, bars: {"<item_id>": [[ts_idx, min, low30, med, supply, sold_low, relist], …]}, books: {"<item_id>": [[unit_price, qty], …]}}`; `shard = item_id % 16`, anything but `0`…`15` is `400 {"error":"invalid_shard"}` |
 | `GET /api/market/tooltip` | `tooltip_lua` | the pre-rendered gzipped Lua table for the ForeverAHTooltip addon, `text/plain; charset=utf-8` |
 
@@ -122,7 +125,7 @@ items and shows how many are starred; corrupt storage reads as empty, and unavai
 ## Deals board
 
 `/deals` reads `GET /api/market/deals` (the collector's own math, net of the 5 % AH cut) in three tabs kept in the
-URL (`?tab=`; `/crafts` is a short link to the Known Crafts tab):
+URL (`?tab=`); the Known Crafts tab carries an **Open the full Crafts board →** link to [`/crafts`](#crafts-board):
 
 - **Buy & Resell** — buy-at price, the reference it exits at (`7d med` or `Vendor Floor`), discount, net profit,
   margin, demand, supply, sold per day, and the best sell window on your clock.
@@ -130,6 +133,8 @@ URL (`?tab=`; `/crafts` is a short link to the Known Crafts tab):
   `chance × avg qty × unit price = expected value`.
 - **Known Crafts** — recipe and profession, material cost, sale price, net profit, margin, demand / days of supply,
   best sell window, and the reagent breakdown (`qty × unit price`, tagged `(subcraft)` when cheaper to craft than buy).
+  A custom Forever item Blizzard's data cannot verify binds when equipped gets an **Unverified** badge; a craft whose
+  deposit could not be estimated gets **Deposit ?** (the tooltip says it was not deducted).
 
 Until the first export writes the `deals` key the page shows a notice ("Deals snapshot not yet published —
 refreshes on the next hourly collector run"); a board with no opportunities above the collector's thresholds
@@ -139,9 +144,75 @@ Blizzard's standard `forever-eu` prefix when the catalog is not loaded), passes 
 URL through, and refuses everything else — Wowhead or any third-party host is never rendered. A missing or failed icon becomes a
 same-size quality-tinted placeholder, so there is never a broken image or a layout shift.
 
+## Crafts board
+
+`/crafts` reads `GET /api/market/crafts` — every tracked recipe priced once by the collector
+(`wow-forever-config` → `tools/ah_crafts.py`, the same math as the Known Crafts tab), joined client-side with the
+catalog for names and icons (`src/lib/crafts.ts`, a pure engine with no fetches; `fixtures/crafts.json` is the
+local mock's sample). It is a **deterministic snapshot**, not a live scan: the header line says when it was exported
+and how old the snapshot is.
+
+**The honest default view.** A craft is on screen only if it is tradeable (`boe != 0` — BoP outputs are never sold on
+the AH), has an AH sale price, has MED or HIGH demand with at least one confident sale (`sold/day > 0`), and is
+profitable. Everything else is counted, not shown: the summary reads *Showing 5 of 13 crafts · 8 hidden by the demand /
+profit / BoP gates*, and the zero-row state offers **Show illiquid & unprofitable**. Three controls open the gates:
+the **Demand** bar (`High` · `Med+` · `All (incl. illiquid)`), **Profitable only**, and **Show BoP**.
+
+**URL parameters** (`src/lib/url.ts`; defaults are omitted, junk falls back and the URL is rewritten to canonical
+form, `dir` is left out when it is the column's own first-click direction):
+
+| Key | Meaning |
+| --- | --- |
+| `q` | search: output name, output item ID, or any reagent's name / ID |
+| `prof` | profession (one of the payload's `professions`) |
+| `skill_min`, `skill_max` | required-skill interval (whole numbers) |
+| `demand` | `high` \| `med+` (default) \| `all` |
+| `profit` | `0` turns **Profitable only** off (default on) |
+| `bop` | `1` shows BoP outputs (default hidden) |
+| `spec` | specialization (one of the payload's `specs`) |
+| `src` | pattern source: `vendor` \| `drop` \| `quest` \| `trainer` \| `favor` \| `craft` \| `fish` |
+| `item` | focus: the recipes that craft **or use** this item (the Item Detail **Craftable** callout links here); the page says *N crafts it, M use it as a reagent* and the chip is removable |
+| `sort`, `dir` | the sort column (`name`, `profession`, `skill`, `mat_cost`, `sale_price`, `net_profit` (default) …) and direction |
+| `mat_cost_min` / `_max`, `sale_price_min` / `_max`, `profit_min` / `_max`, `margin_min` / `_max`, `sold_min` / `_max`, `dos_min` / `_max`, `depth_min` / `_max`, `sell_now=1`, `sell_has=1`, `sell_min` / `_max` | the per-column header filters (money as whole copper), mirrored like Market's; the Craft / Profession / Skill / Spec / Source columns filter through `q` / `prof` / `skill_min`+`skill_max` / `spec` / `src` above |
+
+**Reading a row.** Craft (expandable — the chevron opens the full reagent breakdown under the row for touch),
+Profession, Skill (coloured by the recipe's difficulty bands **at your max-skill filter**: orange / yellow / green /
+gray; with no `skill_max` it is the plain required skill), Mat Cost, Sale Price (× output quantity), Net Profit, Margin,
+Demand, Sold/day, DoS, Depth Cap (the fewest crafts the AH-listed supply of any bought reagent allows), Best Sell
+(on your clock), Spec, Source, Reagents (the first three inline, each tagged **AH**, **Vendor**, or **Self-craft**).
+Every figure is exact integer copper; an unknown one is a dash, never `0`.
+
+**Hovering a row** shows the full card: the recipe's skill bands, specialization and pattern source; mat cost → sale →
+**AH cut (5 %)** → **deposit** → net profit, margin, depth cap; and every reagent with `qty × unit price = cost` and
+its source tag. The same card is the expanded row on touch (and expanding a row switches its own hover card off — the
+same facts are already on screen under it). Badges: **Unverified** (`boe = -1`, a custom Forever item
+Blizzard's data cannot confirm is BoE — it still had to pass the liquid gate), **BoP**, and **Deposit ?** (`deposit = -1`,
+not deducted; the craft's net is therefore slightly optimistic).
+
+**What the prices mean (vendor-price disclosure).** Each reagent costs the cheapest of its AH going price (`low30`, else
+`min_price`), a known **base vendor price** (the catalog's `vendor_prices`, i.e. Blizzard's `purchase_price` for the
+curated vendor-reagent list — **no reputation discount**: an Honored crafter pays 10 % less, so a vendor-bought craft
+is a touch more profitable for them), or a **sub-craft from the recipe's own profession only** (a Leatherworker buys
+Essence of Water rather than pretending to transmute it; **cooldown recipes never count as a source**). The output sells
+at `min(going price, 7-day median)` net of the 5 % AH cut; equippables also pay the expected forfeited 8-hour deposit
+(`sell_price × 0.20 × qty`).
+
+**Provenance.** Prices and sales are Blizzard's AH API (the collector's snapshots); recipe facts — spell, reagents,
+required skill and colour bands — are OneForAll's `Data/Professions` (the live addon data the collector reads), and
+Forever's custom items and their metadata come from the Polestar_Codex item database. Where Blizzard's static API
+has no answer for an item, the board says so (`Unverified`, `Deposit ?`) instead of guessing.
+
+Until the first export writes the `crafts` key the page shows a notice ("Crafts snapshot not yet published —
+refreshes on the next hourly collector run") with a **Retry**; any other failure is an alert with the API status.
+
+**Item Detail: Craftable.** Under the header of any item that a tracked recipe crafts (or uses as a reagent), a
+lazy, non-blocking **Craftable** callout shows the best recipe's profession, skill, specialization, reagents → sale →
+net, margin, demand and depth cap, and links to `/crafts?item=<id>`. It never waits on the page and is silent when
+there is no snapshot yet (404) or nothing matches.
+
 ## Column filters, chips & hover tooltips
 
-Every column header on **Market** and on all three **Deals** boards sorts on click, and a column with a filter
+Every column header on **Market**, on all three **Deals** boards, and on **Crafts** sorts on click, and a column with a filter
 carries a compact funnel button that opens a small popover anchored under the header — nothing permanent is
 added to the header, so the table never grows. The control matches the column's data:
 
@@ -190,7 +261,8 @@ double-click (or use **Reset column** in the filter popover) to restore the defa
 on the handle never sorts or opens the popover. The **Columns** button above each table opens a portaled
 popover with a checkbox per column; the primary column is locked on so a table can never become empty, the
 button reads `Columns (10/12)` while anything is hidden, and **Reset columns** clears both hidden columns and
-custom widths. Hidden columns and widths persist per table (Market, and each Deals board) under
+custom widths. Hidden columns and widths persist per table (Market, each Deals board, and Crafts under the table id
+`crafts`) under
 `faht_web_table_prefs_v1` in `localStorage` (`src/lib/tablePrefs.ts`; storage that throws falls back to
 session memory). A hidden column keeps filtering — its chip stays above the table, so rows never vanish without
 a reason on screen. When a table is wider than its container, a thin horizontal scrollbar appears directly
@@ -269,7 +341,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, UI (SSR + happy-dom), Market page (happy-dom), router/API, money, mock API
+npm test               # vitest: middleware/auth, KV routes (incl. deals + crafts), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, crafts engine + URL codec, UI (SSR + happy-dom), Market / Deals / Crafts / Item Detail pages (happy-dom), router/API, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -299,8 +371,8 @@ functions/_lib/auth.ts           HMAC session cookie, constant-time password/tok
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
-functions/api/...                auth, market (ops, catalog, deals, items/:shard, tooltip), admin routes
-src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` payload types
+functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip), admin routes
+src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` and `crafts` payload types
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"; parseMoneyInput reads a filter bound as a person types it (5g, 2g 50s, 1.5g, plain number = gold)
 src/lib/columnFilters.ts         per-column filter engine: money / number / pct / timing / text / select specs, matching, null-last sorting, chip text, bound input parsing, Market URL codec (canonical keys)
 src/lib/floating.ts              placement for the anchored popover and the cursor-following tooltip: clamp + flip inside the viewport (pure geometry)
@@ -309,8 +381,9 @@ src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
 src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
 src/lib/deals.ts                 Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
+src/lib/crafts.ts                Crafts board engine: payload ⇄ typed CraftRow join with the catalog, the honest default gates, filters / sort / columns / chips, money and skill-band helpers (pure, no fetches)
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
-src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals
+src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals, the Crafts query (?item=, ?prof=, ?skill_min=, ?demand= …) ⇄ /crafts
 src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
 src/lib/icons.ts                 resolveIconUrl: Blizzard render CDN only (stems under icon_base_url), never Wowhead
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
@@ -322,7 +395,7 @@ src/components/StarButton.tsx    the browser-local star toggle (compact row butt
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
 src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel + resize handle), ColumnFilterPopover, ColumnsPicker (hide/show columns), TopScrollbar (synced scrollbar above a wide table), FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard, useAnchoredPanel (shared portaled-panel mechanics), useTablePrefs
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
-src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
+src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL, Craftable callout), Crafts (every tracked recipe priced; honest default view, expandable reagent breakdown), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```

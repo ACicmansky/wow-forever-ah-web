@@ -4,6 +4,7 @@ import { onRequestGet as tooltip } from "../functions/api/market/tooltip";
 import { onRequestGet as ops } from "../functions/api/market/ops";
 import { onRequestGet as catalog } from "../functions/api/market/catalog";
 import { onRequestGet as deals } from "../functions/api/market/deals";
+import { onRequestGet as crafts } from "../functions/api/market/crafts";
 import { onRequestGet as shard } from "../functions/api/market/items/[shard]";
 import { onRequestGet as adminOps } from "../functions/api/admin/ops";
 import { onRequestGet as candidates } from "../functions/api/admin/alert-candidates";
@@ -132,6 +133,68 @@ test("/api/market/deals is gated exactly like the other market routes, in any le
       expect(await (await middleware(ctx(closed, { url, cookie: await signIn(closed) }))).text(), url).toBe("next");
     }
     const res = await deals(ctx(closed, { url: `${ORIGIN}/API/MARKET/DEALS`, cookie: await signIn(closed) }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Encoding")).toBe("gzip");
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=60");
+  }
+});
+
+const CRAFTS = `${ORIGIN}/api/market/crafts`;
+/** A `crafts` payload shaped like the exporter's `build_crafts`: compact arrays, ids only. */
+const CRAFTS_PAYLOAD = {
+  schema_version: 1,
+  generated_at: "2026-12-19T18:44:55Z",
+  latest_snapshot_ts: 1797703374,
+  house_id: 111,
+  catalog_hash: "f".repeat(64),
+  item_count: 20,
+  professions: ["Leatherworking"],
+  specs: ["Elemental Leatherworking"],
+  sources: ["drop"],
+  mat_sources: ["ah", "vendor", "subcraft"],
+  recipes: [[0, 15060, 1, 275, 300, 325, 350, 56, 0, 0]],
+  reagents: [[0, 0, 8170, 20, 0], [0, 1, 7078, 6, 1], [0, 2, 15407, 4, 2], [0, 3, 14341, 2, 1]],
+  eval: [[0, 1, 2, 129028800, 175000000, 175000000, 8750000, 272800, 36948400, 286, 340, 11, 260, 81, 63, [[0, 200, 0], [1, 2100000, 0], [2, 506200, 2], [3, 5000, 1]]]],
+};
+const CRAFTS_GZ = await gzipJson(CRAFTS_PAYLOAD);
+
+test("GET /api/market/crafts streams the stored gzip bytes untouched, cached like the market", async () => {
+  for (const [overrides, cache] of [
+    [{}, "private, max-age=60"],
+    [{ PUBLIC_MARKET: "true" }, "public, max-age=60"],
+  ] as const) {
+    const res = await crafts(ctx(testEnv({ crafts: CRAFTS_GZ }, overrides), { url: CRAFTS }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/json");
+    expect(res.headers.get("Content-Encoding")).toBe("gzip");
+    expect(res.headers.get("Cache-Control")).toBe(cache);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array(CRAFTS_GZ)); // never parsed or re-encoded
+  }
+});
+
+test("GET /api/market/crafts is a clean 404 naming the key until the next export publishes `crafts`", async () => {
+  const res = await crafts(ctx(testEnv({ deals: DEALS_GZ }, { PUBLIC_MARKET: "true" }), { url: CRAFTS }));
+  expect(res.status).toBe(404);
+  expect(res.headers.get("Content-Type")).toBe("application/json");
+  expect(res.headers.get("Content-Encoding")).toBeNull();
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ error: "not_found", key: "crafts" });
+});
+
+test("/api/market/crafts is gated exactly like the other market routes, in any letter case", async () => {
+  const open = testEnv({ crafts: CRAFTS_GZ }, { PUBLIC_MARKET: "true" });
+  for (const url of [CRAFTS, `${ORIGIN}/API/MARKET/CRAFTS`, `${ORIGIN}/api/Market/Crafts`]) {
+    expect(await (await middleware(ctx(open, { url }))).text(), url).toBe("next");
+  }
+  for (const overrides of [{}, { PUBLIC_MARKET: "false" }]) {
+    const closed = testEnv({ crafts: CRAFTS_GZ }, overrides);
+    for (const url of [CRAFTS, `${ORIGIN}/API/MARKET/CRAFTS`]) {
+      const anonymous = await middleware(ctx(closed, { url }));
+      expect(anonymous.status, url).toBe(401);
+      expect(await anonymous.json()).toEqual({ error: "unauthorized" });
+      expect(await (await middleware(ctx(closed, { url, cookie: await signIn(closed) }))).text(), url).toBe("next");
+    }
+    const res = await crafts(ctx(closed, { url: `${ORIGIN}/API/MARKET/CRAFTS`, cookie: await signIn(closed) }));
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Encoding")).toBe("gzip");
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=60");

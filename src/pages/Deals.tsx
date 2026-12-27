@@ -269,6 +269,13 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
         </section>
       )}
 
+      {tab === "crafts" && (
+        <p className="mkt-deals-cta">
+          <Link to="/crafts">Open the full Crafts board →</Link>
+          <span className="muted"> — every tracked recipe, reagent by reagent, with skill bands, specializations and the illiquid ones.</span>
+        </p>
+      )}
+
       {payload && tab === "crafts" && payload.crafts.length > 0 && (
         <section className="mkt-table-card" aria-label="Known crafts">
           <DealsTable
@@ -284,6 +291,16 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
                   <Link to={`/item/${deal.output_item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
                     {itemDisplayName({ item_id: deal.output_item_id, name: deal.name })}
                   </Link>
+                  {deal.boe === -1 && (
+                    <span className="mkt-badge mkt-craft-unverified" title="Custom Forever item: Blizzard's data cannot verify that it binds when equipped">
+                      Unverified
+                    </span>
+                  )}
+                  {deal.deposit === -1 && (
+                    <span className="mkt-badge mkt-craft-deposit-unknown" title="Deposit unknown: a custom item Blizzard's static API does not know has no vendor sell price, so the deposit is not deducted">
+                      Deposit ?
+                    </span>
+                  )}
                 </HoverTooltip>
               ),
               profession: (deal) => <span className="mkt-badge mkt-kind-ITM">{deal.profession}</span>,
