@@ -453,17 +453,7 @@ test("KV payloads are cached per isolate for 60s, missing keys are never cached,
     const kv = {
       get: (key: string) => {
         reads.push(key);
-        const value = store.get(key) ?? null;
-        if (key === "crafts" || key === "catalog") {
-          started.push(key);
-          if (started.length === 2) markBothStarted();
-          if (started.length <= 2) {
-            return new Promise<ArrayBuffer | null>((resolve) => {
-              release.push(() => resolve(value));
-            });
-          }
-        }
-        return Promise.resolve(value);
+        return Promise.resolve(store.get(key) ?? null);
       },
     } as unknown as KVNamespace;
     const env: Env = { AH_KV: kv, PUBLIC_MARKET: "true" };
@@ -481,15 +471,29 @@ test("KV payloads are cached per isolate for 60s, missing keys are never cached,
     expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
     expect(reads).toEqual(["deals", "deals", "deals", "deals"]);
 
-    store.set("crafts", CRAFTS_GZ);
-    store.set("catalog", CATALOG_GZ);
-    const pending = data(env, "top_crafts", { profession: "Leatherworking" });
+    const coldReads: string[] = [];
+    const coldKv = {
+      get: (key: string) => {
+        coldReads.push(key);
+        const value = key === "crafts" ? CRAFTS_GZ : key === "catalog" ? CATALOG_GZ : null;
+        started.push(key);
+        if (started.length === 2) markBothStarted();
+        if (started.length <= 2) {
+          return new Promise<ArrayBuffer | null>((resolve) => {
+            release.push(() => resolve(value));
+          });
+        }
+        return Promise.resolve(value);
+      },
+    } as unknown as KVNamespace;
+    const coldEnv: Env = { AH_KV: coldKv, PUBLIC_MARKET: "true" };
+    const pending = data(coldEnv, "top_crafts", { profession: "Leatherworking" });
     await bothStarted;
     expect(started).toEqual(["crafts", "catalog"]);
     for (const fn of release) fn();
     expect((await pending).total).toBe(4);
-    expect((await data(env, "top_crafts", { profession: "Leatherworking" })).total).toBe(4);
-    expect(reads).toEqual(["deals", "deals", "deals", "deals", "crafts", "catalog"]);
+    expect((await data(coldEnv, "top_crafts", { profession: "Leatherworking" })).total).toBe(4);
+    expect(coldReads).toEqual(["crafts", "catalog"]);
 
     const badEnvStore = new Map<string, ArrayBuffer>([
       ["catalog", await gzipJson([1, 2, 3])],

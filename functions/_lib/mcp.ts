@@ -177,13 +177,14 @@ const hasArrays = (value: unknown, keys: readonly string[]): boolean =>
 
 async function readCached<T>(kv: KV, key: string, requiredArrays: readonly string[]): Promise<T | null> {
   const now = Date.now();
-  let entries = kvCache.get(kv);
-  const hit = entries?.get(key);
+  const initial = kvCache.get(kv);
+  const hit = initial?.get(key);
   if (hit && hit.expiresAt > now) return hit.value as T;
-  entries?.delete(key);
+  initial?.delete(key);
   const value = await readGzipJson(kv, key);
   if (value === null) return null;
   if (!hasArrays(value, requiredArrays)) throw new InvalidKvPayload(key);
+  let entries = kvCache.get(kv);
   if (!entries) {
     entries = new Map();
     kvCache.set(kv, entries);
