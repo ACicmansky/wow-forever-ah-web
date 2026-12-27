@@ -13,7 +13,8 @@
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "resolveJsonModule": true
   },
-  "include": ["functions", "test", "src/lib/money.ts", "src/lib/money.test.ts", "src/types/ah.ts"]
+  "include": ["functions", "test", "src/lib/money.ts", "src/lib/money.test.ts", "src/lib/icons.ts", "src/lib/verdict.ts", "src/types/ah.ts"]
 }
