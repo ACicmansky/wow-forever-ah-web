@@ -5,11 +5,17 @@
 import { request } from "./api";
 import { catalogItems } from "../types/ah";
 import type { Bar, CatalogItem, CatalogPayload, DealsPayload, DemandConfidence, ItemShardPayload } from "../types/ah";
+import { allFilters, isActiveValue, matchesFilter } from "./columnFilters";
+import type { Column, ColumnFilter, FilterState } from "./columnFilters";
 import { exactMedian, inUtcWindow } from "./timing";
 import { VERDICT_ORDER, effectivePrice, verdictForItem } from "./verdict";
 
 export type CatalogKindFilter = "all" | "commodities" | "equipment" | "other";
+/** The named demand gates: the segmented bar's buttons, each preset's gate, and the URL's canonical `demand` values. */
 export type CatalogDemandFilter = "all" | "HIGH" | "MED+";
+/** The query's own demand filter: the confidences to keep, in canonical order; empty = any. */
+export type DemandSet = readonly DemandConfidence[];
+export const DEMAND_CONFIDENCES: readonly DemandConfidence[] = ["HIGH", "MED", "LOW"];
 export const CATALOG_QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY"] as const;
 export type ItemKind = "COM" | "EQP" | "ITM";
 export type ChartRange = "24h" | "3d" | "7d";
@@ -150,29 +156,58 @@ export function presetById(id: CatalogPreset | null | undefined): CatalogPresetD
   return id ? (CATALOG_PRESETS.find((preset) => preset.id === id) ?? null) : null;
 }
 
+/** The confidences a named gate keeps. */
+export function demandSet(gate: CatalogDemandFilter): DemandSet {
+  return gate === "HIGH" ? ["HIGH"] : gate === "MED+" ? ["HIGH", "MED"] : [];
+}
+
+/** The named gate a demand set equals, or null for any other combination (LOW only, HIGH + LOW, …). */
+export function demandGate(set: DemandSet): CatalogDemandFilter | null {
+  if (set.length === 0) return "all";
+  if (set.length === 1 && set[0] === "HIGH") return "HIGH";
+  if (set.length === 2 && set.includes("HIGH") && set.includes("MED")) return "MED+";
+  return null;
+}
+
+/** `search` as a demand set: a named gate (`all` is empty), `LOW`, or a comma-joined list; anything else is empty. */
+export function parseDemandSet(raw: string | null): DemandSet {
+  if (raw === null) return [];
+  if (raw === "HIGH" || raw === "LOW") return [raw];
+  if (raw === "MED+") return ["HIGH", "MED"];
+  const wanted = raw.split(",");
+  return DEMAND_CONFIDENCES.filter((c) => wanted.includes(c));
+}
+
 export interface CatalogQuery {
   search: string;
   kind: CatalogKindFilter;
-  demand: CatalogDemandFilter;
+  demand: DemandSet;
   quality: string; // "all" | "POOR" | "COMMON" | "UNCOMMON" | "RARE" | "EPIC" | "LEGENDARY"
   hideRandomSuffix: boolean;
   sortBy: CatalogSortKey;
   sortDir: SortDir;
   starred: boolean; // only the browser-local starred items
   preset: CatalogPreset | null; // an active preset view, or null
+  columns: FilterState; // per-column header filters, keyed by `MARKET_COLUMNS[].filters[].key`
 }
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   search: "",
   kind: "all",
-  demand: "all",
+  demand: [],
   quality: "all",
   hideRandomSuffix: true,
   sortBy: "sold_low_day",
   sortDir: "desc",
   starred: false,
   preset: null,
+  columns: {},
 };
+
+/** Whether any per-column header filter is active. */
+export function hasColumnFilters(columns: FilterState): boolean {
+  return Object.values(columns).some(isActiveValue);
+}
 
 /**
  * `query` with the preset applied: its demand gate and ranking replace the current ones. A null or unknown
@@ -181,7 +216,12 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
 export function applyPreset(query: CatalogQuery, preset: CatalogPreset | null): CatalogQuery {
   const def = presetById(preset);
   if (!def) return { ...query, preset: null };
-  return { ...query, demand: def.demand, sortBy: def.sortKey, sortDir: DEFAULT_SORT_DIR[def.sortKey], preset: def.id };
+  return { ...query, demand: demandSet(def.demand), sortBy: def.sortKey, sortDir: DEFAULT_SORT_DIR[def.sortKey], preset: def.id };
+}
+
+/** `query` with `preset` applied and every column filter dropped: a preset is a curated view, so it opens clean. */
+export function applyPresetView(query: CatalogQuery, preset: CatalogPreset): CatalogQuery {
+  return { ...applyPreset(query, preset), columns: {} };
 }
 
 /** `query` with the active preset switched off: the demand gate and ranking the preset had set go back to the defaults. */
@@ -196,6 +236,75 @@ export function resetCatalogFilters(query: CatalogQuery): CatalogQuery {
   }
   return { ...DEFAULT_CATALOG_QUERY };
 }
+
+const DEMAND_FILTER_OPTIONS = DEMAND_CONFIDENCES.map((value) => ({ value, label: value }));
+const money = (key: "low30" | "min_price" | "median_7d"): ColumnFilter<CatalogItem> => ({
+  key,
+  label: SORT_LABELS[key],
+  type: "money",
+  value: (item) => numericValue(item, key),
+});
+const number = (key: "supply" | "sold_low_day" | "dos" | "relist_noise", integer = false): ColumnFilter<CatalogItem> => ({
+  key,
+  label: SORT_LABELS[key],
+  type: "number",
+  integer,
+  value: (item) => numericValue(item, key),
+});
+const timing = (key: "best_buy_pct" | "best_sell_pct"): ColumnFilter<CatalogItem> => ({
+  key: key === "best_buy_pct" ? "buy" : "sell",
+  label: SORT_LABELS[key],
+  type: "timing",
+  hour: (item) => (key === "best_buy_pct" ? item.best_buy_hour : item.best_sell_hour),
+  pct: (item) => numericValue(item, key),
+});
+
+/**
+ * The Market table's columns in display order: every header sorts (`key` is the sort key) and carries a
+ * data-typed filter (the Item column shares the search box; the Demand column shares the segmented bar, so
+ * neither lives in `CatalogQuery.columns`) plus a hover explanation.
+ */
+export const MARKET_COLUMNS: readonly Column<CatalogItem, CatalogSortKey>[] = [
+  { key: "name", label: SORT_LABELS.name, hint: "Item name. Click to sort A→Z; the funnel narrows by name or ID — the same text as the search box.", filters: [{ key: "search", label: SORT_LABELS.name, type: "text", value: itemDisplayName }] },
+  {
+    key: "verdict",
+    label: SORT_LABELS.verdict,
+    hint: "Price verdict: INSTANT BUY below the vendor sell price, otherwise the going price vs the 7-day median — GREAT BUY ≤ −15%, GOOD BUY ≤ −8%, FAIR within ±8%, HIGH up to +20%, OVERPRICED above.",
+    filters: [
+      {
+        key: "verdict",
+        label: SORT_LABELS.verdict,
+        type: "select",
+        options: [...VERDICT_ORDER.map((value) => ({ value, label: value })), { value: "NONE", label: "No verdict" }],
+        value: (item) => verdictForItem(item) ?? "NONE",
+      },
+    ],
+  },
+  { key: "low30", label: SORT_LABELS.low30, hint: "Going price: the depth-weighted low of the live listings — less moved by a single cheap bait listing than Min.", numeric: true, filters: [money("low30")] },
+  { key: "min_price", label: SORT_LABELS.min_price, hint: "Cheapest live buyout. Amber when it is over 25% below Low30 — a likely bait listing.", numeric: true, filters: [money("min_price")] },
+  { key: "median_7d", label: SORT_LABELS.median_7d, hint: "Median price over the trailing 7 days: the baseline for vs 7d and the verdict.", numeric: true, filters: [{ ...money("median_7d"), key: "med7d" }] },
+  { key: "delta_pct", label: SORT_LABELS.delta_pct, hint: "Low30 vs the 7-day median: negative means cheaper than usual.", numeric: true, filters: [{ key: "vs7d", label: SORT_LABELS.delta_pct, type: "pct", value: deltaPct }] },
+  { key: "best_buy_pct", label: SORT_LABELS.best_buy_pct, hint: "The 3-hour window (your local time) when this item is historically cheapest, with its typical discount vs the 7-day median.", numeric: true, filters: [timing("best_buy_pct")] },
+  { key: "best_sell_pct", label: SORT_LABELS.best_sell_pct, hint: "The 3-hour window (your local time) when this item is historically dearest, with its typical premium vs the 7-day median.", numeric: true, filters: [timing("best_sell_pct")] },
+  { key: "supply", label: SORT_LABELS.supply, hint: "Listings for sale right now.", numeric: true, filters: [number("supply", true)] },
+  { key: "sold_low_day", label: SORT_LABELS.sold_low_day, hint: "Sales per day at the low price; 0 when unknown.", numeric: true, filters: [{ ...number("sold_low_day"), key: "sold" }] },
+  { key: "dos", label: SORT_LABELS.dos, hint: "Days of supply: how long the current stock lasts at the recent sales rate. — without confident sales.", numeric: true, filters: [number("dos")] },
+  { key: "relist_noise", label: SORT_LABELS.relist_noise, hint: "Relist noise: relaisted quantity ÷ low-price sales. 2× and up suggests churny relisters rather than real demand.", numeric: true, filters: [{ ...number("relist_noise"), key: "relist" }] },
+  {
+    key: "demand_conf",
+    label: SORT_LABELS.demand_conf,
+    hint: "Confidence in the price, from real sales: HIGH, MED, or LOW. The checkboxes match the All / High Conf / Med+ bar above.",
+    numeric: true,
+    filters: [{ key: "demand", label: SORT_LABELS.demand_conf, type: "select", options: DEMAND_FILTER_OPTIONS, value: (item) => item.demand_conf }],
+  },
+];
+
+/**
+ * Every column filter the URL and `CatalogQuery.columns` carry. The Item column's text filter is the search
+ * box (`query.search`, matched in `filterAndSortCatalog`) and the Demand column's checkboxes are the
+ * segmented bar (`query.demand`), so both stay out of `columns`.
+ */
+export const MARKET_FILTERS: readonly ColumnFilter<CatalogItem>[] = allFilters(MARKET_COLUMNS).filter((filter) => filter.key !== "demand" && filter.key !== "search");
 
 export interface AnalyzedTier {
   unitPrice: number;
@@ -228,7 +337,8 @@ export const BAIT_GAP_PCT = 15;
 
 const SHARD_COUNT = 16;
 
-const DEMAND_RANK: Record<DemandConfidence, number> = {
+/** Demand confidence best-first: the Market's Demand column sort and the Deals tables'. */
+export const DEMAND_RANK: Record<DemandConfidence, number> = {
   LOW: 1,
   MED: 2,
   HIGH: 3,
@@ -362,15 +472,8 @@ function matchesKind(item: CatalogItem, kind: CatalogKindFilter): boolean {
   }
 }
 
-function matchesDemand(item: CatalogItem, demand: CatalogDemandFilter): boolean {
-  switch (demand) {
-    case "all":
-      return true;
-    case "HIGH":
-      return item.demand_conf === "HIGH";
-    case "MED+":
-      return item.demand_conf === "HIGH" || item.demand_conf === "MED";
-  }
+function matchesDemand(item: CatalogItem, demand: DemandSet): boolean {
+  return demand.length === 0 || demand.includes(item.demand_conf);
 }
 
 function matchesQuality(item: CatalogItem, quality: string): boolean {
@@ -418,8 +521,9 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
 
 /**
  * Filters and sorts catalog items without mutating the input array. Null sort values always sort last.
- * `query.starred` keeps only `context.starredIds`; an active `query.preset` adds the preset's own gate
- * (the demand gate and ranking are already part of the query). Starred filtering without a context matches nothing.
+ * `query.starred` keeps only `context.starredIds`; `query.demand` keeps those confidences; `query.columns`
+ * applies the per-column header filters; an active `query.preset` adds the preset's own gate (the demand
+ * gate and ranking are already part of the query). Starred filtering without a context matches nothing.
  */
 export function filterAndSortCatalog(
   items: readonly CatalogItem[],
@@ -433,6 +537,8 @@ export function filterAndSortCatalog(
   const starredIds = context.starredIds ?? new Set<number>();
   const nowUtcHour = context.nowUtcHour ?? new Date().getUTCHours();
   const preset = presetById(q.preset);
+  const columnFilters = MARKET_FILTERS.filter((filter) => isActiveValue(q.columns[filter.key]));
+  const filterContext = { nowUtcHour };
 
   const filtered = items.filter((item) => {
     if (q.hideRandomSuffix && item.is_random_suffix) return false;
@@ -441,6 +547,7 @@ export function filterAndSortCatalog(
     if (!matchesQuality(item, q.quality)) return false;
     if (q.starred && !starredIds.has(item.item_id)) return false;
     if (preset?.matches && !preset.matches(item, { starredIds, nowUtcHour })) return false;
+    if (!columnFilters.every((filter) => matchesFilter(filter, q.columns[filter.key], item, filterContext))) return false;
     if (rawSearch.length > 0) {
       const nameMatch = item.name !== null && item.name.toLowerCase().includes(rawSearch);
       const idMatch = isNumericSearch && String(item.item_id).startsWith(idSearch);
@@ -557,4 +664,17 @@ export function formatCompactDeltaPct(pct: number): string {
   const rounded = Math.round(pct);
   if (rounded === 0) return "0%";
   return `${rounded > 0 ? "+" : ""}${rounded}%`;
+}
+
+/** The CSS colour hook of an item's quality, e.g. `mkt-q-RARE` (unknown quality → the plain text colour). */
+export function qualityClass(quality: string | null): string {
+  return `mkt-q-${quality ? quality.toUpperCase() : "UNKNOWN"}`;
+}
+
+/** Colour class of a `vs 7d` percentage: good (≤ −0.5 %), high (≥ +25 %), warn (≥ +0.5 %), or flat. */
+export function deltaClass(pct: number): string {
+  if (pct <= -0.5) return "mkt-delta mkt-delta-good";
+  if (pct >= 25) return "mkt-delta mkt-delta-high";
+  if (pct >= 0.5) return "mkt-delta mkt-delta-warn";
+  return "mkt-delta mkt-delta-flat";
 }

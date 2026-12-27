@@ -7,24 +7,32 @@ import {
   CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
   DEFAULT_SORT_DIR,
+  MARKET_COLUMNS,
   SORT_LABELS,
   TABLE_SORT_KEYS,
   applyPreset,
+  applyPresetView,
   catalogIconBaseUrl,
   clearPreset,
+  deltaClass,
   deltaPct,
+  demandGate,
+  demandSet,
   fetchCatalog,
   filterAndSortCatalog,
-  formatCompactDeltaPct,
   formatDeltaPct,
   formatRate,
+  hasColumnFilters,
   itemDisplayName,
   itemKind,
   presetById,
+  qualityClass,
   resetCatalogFilters,
 } from "../lib/market";
-import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, SortDir } from "../lib/market";
-import type { CatalogItem } from "../types/ah";
+import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, DemandSet } from "../lib/market";
+import { activeChips, withoutFilter } from "../lib/columnFilters";
+import type { FilterValue } from "../lib/columnFilters";
+import type { CatalogItem, DemandConfidence } from "../types/ah";
 import { readStarred, toggleStarred } from "../lib/starred";
 import { localWindow, timeZoneLabel } from "../lib/timing";
 import { marketSearch, parseMarketQuery } from "../lib/url";
@@ -32,6 +40,11 @@ import { describeVerdict, effectivePrice, verdictForItem, verdictPct } from "../
 import { ItemIcon } from "../components/ItemIcon";
 import { Money } from "../components/Money";
 import { StarButton } from "../components/StarButton";
+import { ColumnHeader } from "../components/market/ColumnHeader";
+import { FilterChips } from "../components/market/FilterChips";
+import { HoverTooltip } from "../components/market/ItemHoverTooltip";
+import { ItemTooltipCard } from "../components/market/ItemTooltipCard";
+import { TimingCell } from "../components/market/TimingCell";
 import { VerdictBadge } from "../components/market/VerdictBadge";
 import { Link, useRouter } from "../lib/router";
 import "../styles/market.css";
@@ -56,53 +69,16 @@ const QUALITY_OPTIONS: { value: string; label: string }[] = [
   ...CATALOG_QUALITIES.map((value) => ({ value, label: value[0] + value.slice(1).toLowerCase() })),
 ];
 
-interface ColumnDef {
-  key: CatalogSortKey;
-  label: string;
-  numeric?: boolean;
-  defaultDir: SortDir;
-}
-
-const COLUMNS: ColumnDef[] = TABLE_SORT_KEYS.map((key) => ({
-  key,
-  label: SORT_LABELS[key],
-  numeric: key !== "name",
-  defaultDir: DEFAULT_SORT_DIR[key],
-}));
-
 // The view a visitor left behind when they open an item, used when they come back to the bare `/` (a URL
 // that carries Market keys always wins — the URL is the shareable source of truth).
 let savedQuery: CatalogQuery = { ...DEFAULT_CATALOG_QUERY };
 let savedPage = 1;
-
-function qualityClass(quality: string | null): string {
-  return `mkt-q-${quality ? quality.toUpperCase() : "UNKNOWN"}`;
-}
-
-function deltaClass(pct: number): string {
-  if (pct <= -0.5) return "mkt-delta mkt-delta-good";
-  if (pct >= 25) return "mkt-delta mkt-delta-high";
-  if (pct >= 0.5) return "mkt-delta mkt-delta-warn";
-  return "mkt-delta mkt-delta-flat";
-}
 
 function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** A Best Buy / Best Sell cell: the 3-hour window on the viewer's clock plus its delta vs the 7d median, or `—`. */
-function TimingCell({ hour, pct, side, windowLabels }: { hour: number | null; pct: number | null; side: "buy" | "sell"; windowLabels: readonly string[] }) {
-  const label = hour !== null && Number.isInteger(hour) ? windowLabels[hour] : undefined;
-  if (label === undefined || pct === null) return <span className="muted">—</span>;
-  return (
-    <span className={`mkt-timing mkt-timing-${side}`} title={`${label} local time (UTC start ${hour}:00) · ${formatDeltaPct(pct)} vs 7d median`}>
-      <span className="num">{label}</span>
-      <span className="mkt-timing-pct num">{formatCompactDeltaPct(pct)}</span>
-    </span>
-  );
-}
 
 export function Market() {
   const { search, navigate } = useRouter();
@@ -190,18 +166,34 @@ export function Market() {
     setPage(1);
   };
 
-  const toggleSort = (col: ColumnDef) => {
+  // What the header popovers show and edit: the column filters plus the Item column (the search box) and the
+  // Demand column (the segmented bar), which keep their state on the query itself.
+  const demandGateValue = query.demand.length > 0 ? query.demand : undefined;
+  const headerValues = { ...query.columns, search: query.search || undefined, demand: demandGateValue };
+  const setColumnFilter = (key: string, value: FilterValue | undefined) => {
+    if (key === "search") updateQuery({ search: (value as string | undefined) ?? "" }, { keepsPreset: true });
+    else if (key === "demand") updateQuery({ demand: ((value as DemandSet | undefined) ?? []) as DemandConfidence[] });
+    else updateQuery({ columns: value === undefined ? withoutFilter(query.columns, key) : { ...query.columns, [key]: value } });
+  };
+  const chips = activeChips(MARKET_COLUMNS, { ...query.columns, demand: demandGateValue });
+  const clearColumnFilters = () => {
+    setQuery((prev) => ({ ...applyPreset(prev, null), columns: {}, demand: [] }));
+    setPage(1);
+  };
+
+  const toggleSort = (col: CatalogSortKey) => {
     setQuery((prev) =>
-      prev.sortBy === col.key
+      prev.sortBy === col
         ? { ...applyPreset(prev, null), sortDir: prev.sortDir === "asc" ? "desc" : "asc" }
-        : { ...applyPreset(prev, null), sortBy: col.key, sortDir: col.defaultDir },
+        : { ...applyPreset(prev, null), sortBy: col, sortDir: DEFAULT_SORT_DIR[col] },
     );
     setPage(1);
   };
 
   const togglePreset = (id: CatalogPreset) => {
     // Clicking the active preset switches it off: the demand gate and ranking it set go back to the defaults.
-    setQuery((prev) => (prev.preset === id ? clearPreset(prev) : applyPreset(prev, id)));
+    // Turning one on is a curated view: it opens with every column filter cleared.
+    setQuery((prev) => (prev.preset === id ? clearPreset(prev) : applyPresetView(prev, id)));
     setPage(1);
   };
 
@@ -210,12 +202,13 @@ export function Market() {
   const hasNonDefaultFilters =
     query.search !== "" ||
     query.kind !== DEFAULT_CATALOG_QUERY.kind ||
-    query.demand !== DEFAULT_CATALOG_QUERY.demand ||
+    query.demand.length > 0 ||
     query.quality !== DEFAULT_CATALOG_QUERY.quality ||
     query.hideRandomSuffix !== DEFAULT_CATALOG_QUERY.hideRandomSuffix ||
     query.starred ||
     query.preset !== null ||
-    !TABLE_SORT_KEYS.includes(query.sortBy);
+    !TABLE_SORT_KEYS.includes(query.sortBy) ||
+    hasColumnFilters(query.columns);
 
   const resetFilters = () => {
     setQuery(resetCatalogFilters);
@@ -329,14 +322,14 @@ export function Market() {
             ))}
           </div>
 
-          <div className="mkt-seg" role="group" aria-label="Demand confidence">
+            <div className="mkt-seg" role="group" aria-label="Demand confidence">
             {DEMAND_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
                 className="mkt-seg-btn"
-                aria-pressed={query.demand === opt.value}
-                onClick={() => updateQuery({ demand: opt.value })}
+                aria-pressed={demandGate(query.demand) === opt.value}
+                onClick={() => updateQuery({ demand: demandSet(opt.value) })}
               >
                 {opt.label}
               </button>
@@ -402,6 +395,8 @@ export function Market() {
         <span className="mkt-tz-hint">Times in local time ({zone})</span>
       </div>
 
+      <FilterChips chips={chips} onRemove={(key) => setColumnFilter(key, undefined)} onClearAll={clearColumnFilters} />
+
       <section className="mkt-table-card">
         {visibleRows.length === 0 ? (
           <div className="mkt-state">
@@ -440,26 +435,28 @@ export function Market() {
               <table className="mkt-table">
                 <thead>
                   <tr>
-                    <th className="mkt-star-col" scope="col" aria-label="Starred" />
-                    {COLUMNS.map((col) => {
-                      const active = query.sortBy === col.key;
-                      return (
-                        <th
-                          key={col.key}
-                          className={col.numeric ? "mkt-num" : undefined}
-                          aria-sort={active ? (query.sortDir === "asc" ? "ascending" : "descending") : "none"}
-                        >
-                          <button
-                            type="button"
-                            className={`mkt-sort-btn${active ? " mkt-sort-active" : ""}`}
-                            onClick={() => toggleSort(col)}
-                          >
-                            <span>{col.label}</span>
-                            {active && <span aria-hidden="true">{query.sortDir === "asc" ? "↑" : "↓"}</span>}
-                          </button>
-                        </th>
-                      );
-                    })}
+                    <th className="mkt-star-col" scope="col">
+                      <button
+                        type="button"
+                        className="mkt-star-head"
+                        aria-pressed={query.starred}
+                        aria-label="Starred only"
+                        title={query.starred ? "Only starred items — click to show all" : "Only the items starred in this browser"}
+                        onClick={() => updateQuery({ starred: !query.starred }, { keepsPreset: true })}
+                      >
+                        <span aria-hidden="true">★</span>
+                        {query.starred && <span className="mkt-filter-dot" aria-hidden="true" />}
+                      </button>
+                    </th>
+                    {MARKET_COLUMNS.map((col) => (
+                      <ColumnHeader
+                        key={col.key}
+                        column={col}
+                        sort={{ dir: query.sortBy === col.key ? query.sortDir : null, onToggle: () => toggleSort(col.key) }}
+                        values={headerValues}
+                        onChange={setColumnFilter}
+                      />
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -475,7 +472,7 @@ export function Market() {
                           <StarButton itemId={item.item_id} name={name} starred={starredIds.has(item.item_id)} onToggle={toggleStar} />
                         </td>
                         <td>
-                          <div className="mkt-item-cell">
+                          <HoverTooltip className="mkt-item-cell" content={<ItemTooltipCard item={item} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
                             <ItemIcon icon={item.icon} quality={item.quality} iconBaseUrl={iconBaseUrl} />
                             <span className={`mkt-badge mkt-kind-${kind}`}>{kind}</span>
                             <Link
@@ -485,7 +482,7 @@ export function Market() {
                               {name}
                             </Link>
                             <span className="mkt-item-id">#{item.item_id}</span>
-                          </div>
+                          </HoverTooltip>
                         </td>
                         <td>
                           <span

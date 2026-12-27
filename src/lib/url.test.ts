@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, type CatalogQuery } from "./market";
+import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, demandSet, type CatalogQuery } from "./market";
 import { DEALS_TABS, chartRangePath, dealsPath, marketSearch, parseChartRange, parseDealsTab, parseMarketQuery, withParam } from "./url";
 
 const roundTrip = (query: Partial<CatalogQuery>, page = 1) => {
@@ -22,7 +22,7 @@ describe("parseMarketQuery / marketSearch", () => {
     expect(roundTrip({ search: "Black Lotus" })).toBe("?q=Black+Lotus");
     expect(roundTrip({ search: "#12359" })).toBe("?q=%2312359");
     expect(roundTrip({ kind: "commodities" })).toBe("?kind=commodities");
-    expect(roundTrip({ demand: "MED+" })).toBe("?demand=MED%2B"); // the plus is encoded, so it survives a copy-paste
+    expect(roundTrip({ demand: demandSet("MED+") })).toBe("?demand=MED%2B"); // the plus is encoded, so it survives a copy-paste
     expect(roundTrip({ quality: "EPIC" })).toBe("?quality=EPIC");
     expect(roundTrip({ hideRandomSuffix: false })).toBe("?random=0"); // hiding is the default, only showing it is written
     // `dir` is left out when it is the picked column's own default direction (low30 asc, name asc).
@@ -40,20 +40,20 @@ describe("parseMarketQuery / marketSearch", () => {
   test("an active preset owns demand and sort: the URL carries just `preset` and parsing re-applies the rest", () => {
     expect(roundTrip(applyPreset(DEFAULT_CATALOG_QUERY, "top-drops"))).toBe("?preset=top-drops");
     expect(parseMarketQuery("?preset=sell-window")?.query).toEqual(applyPreset(DEFAULT_CATALOG_QUERY, "sell-window"));
-    expect(parseMarketQuery("?preset=instant-buys")?.query).toMatchObject({ demand: "all", sortBy: "vendor_profit", sortDir: "desc", preset: "instant-buys" });
+    expect(parseMarketQuery("?preset=instant-buys")?.query).toMatchObject({ demand: [], sortBy: "vendor_profit", sortDir: "desc", preset: "instant-buys" });
     expect(roundTrip({ ...applyPreset(DEFAULT_CATALOG_QUERY, "high-demand"), search: "lotus", starred: true }, 2)).toBe("?q=lotus&starred=1&preset=high-demand&page=2");
     // A stray sort beside a preset loses: the preset's ranking wins, exactly like the page's toggle.
-    expect(parseMarketQuery("?preset=top-drops&sort=name&demand=HIGH")?.query).toMatchObject({ sortBy: "delta_pct", sortDir: "asc", demand: "MED+", preset: "top-drops" });
+    expect(parseMarketQuery("?preset=top-drops&sort=name&demand=HIGH")?.query).toMatchObject({ sortBy: "delta_pct", sortDir: "asc", demand: ["HIGH", "MED"], preset: "top-drops" });
     // An unknown preset is dropped (not a preset), leaving the plain filters it sat beside.
     expect(parseMarketQuery("?preset=nope&q=lotus")).toEqual({ query: { ...DEFAULT_CATALOG_QUERY, search: "lotus" }, page: 1 });
   });
 
   test("invalid or unknown values fall back to their defaults instead of failing", () => {
-    expect(parseMarketQuery("?kind=bogus&demand=MED&quality=pink&sort=nope&dir=sideways&page=-3&starred=yes&random=1&preset=x")).toEqual({
+    expect(parseMarketQuery("?kind=bogus&demand=MED%2B%2B&quality=pink&sort=nope&dir=sideways&page=-3&starred=yes&random=1&preset=x")).toEqual({
       query: { ...DEFAULT_CATALOG_QUERY },
       page: 1,
     });
-    expect(parseMarketQuery("?demand=high")?.query.demand).toBe("all"); // case matters, like the filter buttons
+    expect(parseMarketQuery("?demand=high")?.query.demand).toEqual([]); // case matters, like the filter buttons
     expect(parseMarketQuery("?quality=rare")?.query.quality).toBe("RARE"); // …but quality is matched case-insensitively
     expect(parseMarketQuery("?quality=HEIRLOOM")?.query.quality).toBe("all");
     expect(parseMarketQuery("?quality=heirloom")?.query.quality).toBe("all");
@@ -76,6 +76,47 @@ describe("parseMarketQuery / marketSearch", () => {
     expect(parseMarketQuery("?q=%20Arthas%27%20Tears%20")?.query.search).toBe(" Arthas' Tears ");
     expect(parseMarketQuery("?q=Órfão")?.query.search).toBe("Órfão");
     expect(marketSearch({ query: { ...DEFAULT_CATALOG_QUERY, search: "a&b=c d" }, page: 1 })).toBe("?q=a%26b%3Dc+d");
+  });
+
+  test("demand checkbox combinations beyond the three named gates ride in `demand` as a list", () => {
+    expect(roundTrip({ demand: ["LOW"] })).toBe("?demand=LOW");
+    expect(roundTrip({ demand: ["MED"] })).toBe("?demand=MED");
+    expect(roundTrip({ demand: ["HIGH", "LOW"] })).toBe("?demand=HIGH%2CLOW"); // canonical order, whatever the click order
+    expect(marketSearch({ query: { ...DEFAULT_CATALOG_QUERY, demand: ["MED", "HIGH"] }, page: 1 })).toBe("?demand=MED%2B"); // …which is the named gate when it can be
+    expect(parseMarketQuery("?demand=LOW")).toEqual({ query: { ...DEFAULT_CATALOG_QUERY, demand: ["LOW"] }, page: 1 });
+    expect(parseMarketQuery("?demand=low")).toEqual({ query: DEFAULT_CATALOG_QUERY, page: 1 });
+  });
+
+  test("every per-column filter mirrors into compact canonical keys and back; defaults stay off the URL", () => {
+    expect(roundTrip({ columns: { verdict: ["GREAT BUY", "GOOD BUY"] } })).toBe("?verdict=GREAT+BUY%2CGOOD+BUY"); // the verdict itself, spaces as `+`
+    expect(roundTrip({ columns: { verdict: ["NONE"] } })).toBe("?verdict=NONE");
+    expect(roundTrip({ columns: { low30: { min: null, max: 50000 } } })).toBe("?low30_max=50000"); // whole copper
+    expect(roundTrip({ columns: { min_price: { min: 10000, max: 25000 } } })).toBe("?min_price_min=10000&min_price_max=25000"); // the sort keys, so they line up with `sort=`
+    expect(roundTrip({ columns: { med7d: { min: 10000, max: null } } })).toBe("?med7d_min=10000"); // the 7d-median column's compact key
+    expect(roundTrip({ columns: { vs7d: { min: null, max: -15.5 } } })).toBe("?vs7d_max=-15.5");
+    expect(roundTrip({ columns: { buy: { activeNow: true, hasTiming: false, min: null, max: null } } })).toBe("?buy_now=1");
+    expect(roundTrip({ columns: { sell: { activeNow: false, hasTiming: true, min: 10, max: null } } })).toBe("?sell_has=1&sell_min=10");
+    expect(roundTrip({ columns: { supply: { min: 0, max: null } } })).toBe("?supply_min=0");
+    expect(roundTrip({ columns: { sold: { min: 50, max: null } } })).toBe("?sold_min=50");
+    expect(roundTrip({ columns: { dos: { min: null, max: 3.5 } } })).toBe("?dos_max=3.5");
+    expect(roundTrip({ columns: { relist: { min: 2, max: null } } })).toBe("?relist_min=2");
+    // Column params sit before the page, after the classic filters.
+    expect(
+      marketSearch({ query: { ...DEFAULT_CATALOG_QUERY, search: "lotus", columns: { verdict: ["FAIR"], sold: { min: 50, max: null } } }, page: 3 }),
+    ).toBe("?q=lotus&verdict=FAIR&sold_min=50&page=3");
+    expect(marketSearch({ query: { ...DEFAULT_CATALOG_QUERY, columns: { verdict: [], sold: { min: null, max: null }, buy: { activeNow: false, hasTiming: false, min: null, max: null } } }, page: 1 })).toBe("");
+  });
+
+  test("malformed column params are ignored safely and the canonical URL drops them", () => {
+    const state = parseMarketQuery("?verdict=GREAT+BUY,BOGUS&verdict=FAIR&low30_min=5g&low30_max=1.5&min_price_min=-5&buy_now=yes&sell_has=1&supply_min=2.5&dos_max=abc&relist_min=1e5&vs7d_max=-15.5&med7d_max=99999999999999999999&sold_min=NaN&nope=1");
+    expect(state?.query.columns).toEqual({ verdict: ["GREAT BUY"], sell: { activeNow: false, hasTiming: true, min: null, max: null }, vs7d: { min: null, max: -15.5 } }); // the first `verdict=` wins, the junk is dropped, no flags on a plain range
+    expect(marketSearch(state!)).toBe("?verdict=GREAT+BUY&vs7d_max=-15.5&sell_has=1");
+    // A column key with junk only is still a Market URL, just the default view.
+    expect(parseMarketQuery("?low30_min=abc")).toEqual({ query: DEFAULT_CATALOG_QUERY, page: 1 });
+    expect(parseMarketQuery("?verdict=")).toEqual({ query: DEFAULT_CATALOG_QUERY, page: 1 });
+    expect(parseMarketQuery("?demand=HIGH,high")).toEqual({ query: { ...DEFAULT_CATALOG_QUERY, demand: ["HIGH"] }, page: 1 }); // case matters
+    // A preset and a column filter can share a URL; parsing keeps both (the page never produces it: a column edit leaves the preset).
+    expect(parseMarketQuery("?preset=top-drops&verdict=INSTANT+BUY")).toEqual({ query: { ...applyPreset(DEFAULT_CATALOG_QUERY, "top-drops"), columns: { verdict: ["INSTANT BUY"] } }, page: 1 });
   });
 });
 

@@ -57,17 +57,18 @@ test("Buy & Resell: item links and icons, buy at, reference with its kind badge,
   expect(html).toContain(">34c</span>");
   expect(html).toContain("+8%"); // margin
   expect(html).toContain("mkt-dem-HIGH\">HIGH</span>");
-  expect(html).toContain("781 / 2,108"); // supply / sold per day
+  expect(html).toContain('<td class="mkt-num">781</td><td class="mkt-num">2,108</td>'); // supply / sold per day, each its own sortable, filterable column
+  expect(html).toContain("Sold/day");
   expect(html).toContain("19:00–22:00"); // the collector's best sell window, in UTC here
   expect(html).toContain("+19%"); // its premium vs the 7d median
-  expect(html).toContain("Sold per day");
   expect(html).toContain('aria-label="Buy &amp; Resell deals"');
   expect(html).not.toContain("Could not load");
 });
 
 test("Disenchant: item with ilvl, buy at, DE value, net profit, margin, and the chance × qty × unit breakdown", () => {
   const html = render({ status: "ready", payload: FIXTURE }, "disenchant");
-  expect(html).toContain("ilvl 40");
+  expect(html).toContain("<span>iLvl</span>"); // its own sortable, filterable column
+  expect(html).toContain('<td class="mkt-num">40</td>');
   expect(html).toContain(">30g</span>"); // buy at 306503 = 30g 65s 03c
   expect(html).toContain(">65s</span>");
   expect(html).toContain(">03c</span>");
@@ -78,6 +79,8 @@ test("Disenchant: item with ilvl, buy at, DE value, net profit, margin, and the 
   expect(html).toContain(">85s</span>");
   expect(html).toContain(">22c</span>");
   expect(html).toContain("+51.7%");
+  expect(html).toContain('<td class="mkt-num">40</td>'); // iLvl, its own column
+  expect(html).toContain("mkt-dem-LOW\">LOW</span>");
   expect(html).toContain("2 materials");
   expect(html).toContain("Large Brilliant Shard");
   expect(html).toContain("50% × 1 × "); // chance × avg qty ×

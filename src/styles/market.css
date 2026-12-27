@@ -230,8 +230,23 @@
   text-align: right;
 }
 
+/* A header: the sort label and the filter funnel side by side (numeric columns pack to the right) */
+.mkt-th {
+  display: flex;
+  align-items: center;
+  gap: 0.05rem;
+}
+
+.mkt-th.mkt-num {
+  justify-content: flex-end;
+}
+
+.mkt-th-label {
+  padding: 0.55rem 0.6rem;
+}
+
 .mkt-sort-btn {
-  width: 100%;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -242,12 +257,8 @@
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  padding: 0.55rem 0.6rem;
+  padding: 0.55rem 0.2rem 0.55rem 0.6rem;
   cursor: pointer;
-}
-
-.mkt-table th.mkt-num .mkt-sort-btn {
-  justify-content: flex-end;
 }
 
 .mkt-sort-btn:hover {
@@ -256,6 +267,364 @@
 
 .mkt-sort-active {
   color: var(--accent);
+}
+
+/* The filter funnel: quiet until hovered, antique gold with a dot while the column filters */
+.mkt-filter {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.mkt-filter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.mkt-th:hover .mkt-filter-btn,
+.mkt-filter-btn:focus-visible,
+.mkt-filter-open {
+  opacity: 1;
+}
+
+.mkt-filter-btn:hover {
+  color: var(--gold-bright);
+  background: rgba(212, 165, 72, 0.12);
+}
+
+.mkt-filter-icon {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.mkt-filter-on {
+  opacity: 1;
+  color: var(--gold-bright);
+}
+
+.mkt-filter-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--gold-bright);
+  box-shadow: 0 0 5px var(--gold-bright);
+}
+
+/* The header's star: the same Starred toggle as the chip above the table */
+.mkt-star-head {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0.45rem 0.4rem;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.mkt-star-head:hover {
+  color: var(--gold-bright);
+  background: rgba(212, 165, 72, 0.1);
+}
+
+.mkt-star-head[aria-pressed="true"] {
+  color: var(--gold-bright);
+  text-shadow: 0 0 6px rgba(245, 200, 91, 0.55);
+}
+
+/* The filter popover: fixed, measured and clamped inside the viewport by the component */
+.mkt-popover {
+  position: fixed;
+  z-index: 50;
+  width: 15rem;
+  max-width: calc(100vw - 1rem);
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.7rem 0.8rem 0.6rem;
+  background: linear-gradient(180deg, rgba(245, 200, 91, 0.05), rgba(245, 200, 91, 0) 40%), var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(245, 200, 91, 0.08),
+    0 14px 36px rgba(0, 0, 0, 0.65);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+}
+
+.mkt-pop-field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.mkt-pop-label {
+  color: var(--gold);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.mkt-pop-bounds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.mkt-pop-bound .mkt-pop-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.mkt-pop-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.86rem;
+  border-radius: 6px;
+}
+
+.mkt-pop-invalid {
+  border-color: var(--red);
+}
+
+.mkt-pop-error {
+  color: #ffb3b3;
+  font-size: 0.72rem;
+}
+
+.mkt-pop-warning {
+  margin: 0;
+  color: var(--amber);
+  font-size: 0.74rem;
+}
+
+.mkt-pop-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.mkt-pop-checks {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.mkt-pop-checks legend {
+  padding: 0;
+  margin-bottom: 0.3rem;
+}
+
+.mkt-popover .mkt-check {
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+.mkt-popover-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.mkt-popover-actions .btn {
+  font-size: 0.78rem;
+  padding: 0.28rem 0.6rem;
+}
+
+/* Active column filter chips above the table */
+.mkt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.45rem;
+  padding: 0 0.15rem;
+  font-size: 0.82rem;
+}
+
+.mkt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.16rem 0.3rem 0.16rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: rgba(212, 165, 72, 0.1);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.mkt-chip-label {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.mkt-chip-sep {
+  color: var(--muted);
+}
+
+.mkt-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 16rem;
+}
+
+.mkt-chip-x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.05rem 0.3rem;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.mkt-chip-x:hover {
+  color: var(--text);
+  background: rgba(212, 165, 72, 0.22);
+}
+
+.mkt-chip-clear {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.6rem;
+}
+
+/* The cursor-following WoW tooltip: fixed beside the pointer, never under it */
+.mkt-tooltip {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: 0.6rem 0.75rem;
+  pointer-events: none;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  background: linear-gradient(180deg, rgba(245, 200, 91, 0.06), rgba(245, 200, 91, 0) 35%), var(--panel);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.6),
+    inset 0 0 0 2px rgba(212, 165, 72, 0.25),
+    0 14px 34px rgba(0, 0, 0, 0.7);
+}
+
+.mkt-tooltip-placing {
+  visibility: hidden;
+  left: 0;
+  top: 0;
+}
+
+.mkt-tip {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.mkt-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.mkt-tip-title {
+  display: grid;
+  min-width: 0;
+}
+
+.mkt-tip-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.mkt-tip-sub {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.mkt-tip-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.mkt-tip-verdict .mkt-verdict {
+  flex-shrink: 0;
+}
+
+.mkt-tip-section {
+  display: grid;
+  gap: 0.15rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--line);
+}
+
+.mkt-tip-heading {
+  margin-bottom: 0.15rem;
+  color: var(--gold);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.mkt-tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.mkt-tip-k {
+  color: var(--muted);
+}
+
+.mkt-tip-v {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  text-align: right;
+}
+
+.mkt-tip-v .mkt-badge,
+.mkt-tip-verdict .mkt-verdict {
+  font-size: 0.64rem;
 }
 
 .mkt-table td {
@@ -1212,7 +1581,7 @@
 }
 
 .mkt-deals-table th {
-  padding: 0.55rem 0.6rem;
+  padding: 0;
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -1220,6 +1589,11 @@
 
 .mkt-deals-table tbody tr {
   cursor: default;
+}
+
+.mkt-deals-nomatch {
+  padding: 1.4rem 0.9rem;
+  text-align: center;
 }
 
 .mkt-deals-profit {
@@ -1290,11 +1664,14 @@
     margin-left: 0;
   }
 
-  .mkt-deals-table th,
   .mkt-table td,
-  .mkt-sort-btn {
+  .mkt-sort-btn,
+  .mkt-th-label {
     padding-left: 0.45rem;
-    padding-right: 0.45rem;
+  }
+
+  .mkt-sort-btn {
+    padding-right: 0.15rem;
   }
 
   .mkt-item-cell {

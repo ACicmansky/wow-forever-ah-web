@@ -94,7 +94,9 @@ search (`q`), kind (`kind`), demand (`demand`, e.g. `MED%2B`), quality (`quality
 (`random=0` shows them), the **Starred** filter (`starred=1`), the active preset (`preset`), the sort (`sort`,
 `dir`), and the page (`page`) through `history.replaceState`; defaults are omitted so the bare `/` is the default
 view, invalid values fall back to their defaults, and `dir` is left out when it is the picked column's own
-first-click direction. The Item Detail chart range rides along as `?range=24h` / `3d` / `7d` (default `7d`).
+first-click direction. The Item Detail chart range rides along as `?range=24h` / `3d` / `7d` (default `7d`),
+and the per-column filters mirror the same way (`low30_min=…&verdict=…`) — see
+[Column filters, chips & hover tooltips](#column-filters-chips--hover-tooltips).
 
 Four preset buttons above the filters are gated so low-volume 1c junk never tops the list:
 
@@ -123,8 +125,8 @@ items and shows how many are starred; corrupt storage reads as empty, and unavai
 URL (`?tab=`; `/crafts` is a short link to the Known Crafts tab):
 
 - **Buy & Resell** — buy-at price, the reference it exits at (`7d med` or `Vendor Floor`), discount, net profit,
-  margin, demand, supply / sold per day, and the best sell window on your clock.
-- **Disenchant Flips** — item and ilvl, buy-at, expected disenchant value, net profit, margin, and each material's
+  margin, demand, supply, sold per day, and the best sell window on your clock.
+- **Disenchant Flips** — item, ilvl (its own column), buy-at, expected disenchant value, net profit, margin, and each material's
   `chance × avg qty × unit price = expected value`.
 - **Known Crafts** — recipe and profession, material cost, sale price, net profit, margin, demand / days of supply,
   best sell window, and the reagent breakdown (`qty × unit price`, tagged `(subcraft)` when cheaper to craft than buy).
@@ -136,6 +138,49 @@ says so, including how many recipes were evaluated for Crafts. Icons come from B
 Blizzard's standard `forever-eu` prefix when the catalog is not loaded), passes a full `render.worldofwarcraft.com`
 URL through, and refuses everything else — Wowhead or any third-party host is never rendered. A missing or failed icon becomes a
 same-size quality-tinted placeholder, so there is never a broken image or a layout shift.
+
+## Column filters, chips & hover tooltips
+
+Every column header on **Market** and on all three **Deals** boards sorts on click, and a column with a filter
+carries a compact funnel button that opens a small popover anchored under the header — nothing permanent is
+added to the header, so the table never grows. The control matches the column's data:
+
+| Column type | Control | Applies |
+| --- | --- | --- |
+| Money (Low30, Min, 7d Med, Buy At, DE Value, Mat Cost, Net Profit …) | Min / Max typed as WoW money: `50s`, `2g 50s`, `12s 30c`, `1.5g`, `500c`, or a plain number meaning gold (`10` = `10g`) | on **Apply** or Enter; anything else (negative, mixed-up units) gets an inline error |
+| Number (Supply, Sold/day, DoS, iLvl, Relist) | Min / Max; whole numbers only where the column counts | on **Apply** or Enter |
+| Percent (vs 7d, Discount, Margin) | Min / Max, negative allowed | on **Apply** or Enter |
+| Verdict, Profession, Reference (Vendor Floor / 7d Median) | checkboxes | at once |
+| Best Buy / Best Sell | **Active now** and **Has timing** toggles plus a % range | toggles at once, the range on **Apply** |
+| Item / Craft | text | as you type |
+
+A bound with no price behind it (a dash in the cell) never matches, so `≤ 5g` really means priced under 5g.
+Every active filter becomes a removable chip above the table (`Low30: ≤ 5g`, `Verdict: GREAT BUY, GOOD BUY`,
+`Best Sell: Active now · ≤ -10%`) with a **Clear all**; **Reset column** in the popover clears that one column
+and is disabled while it has nothing to reset. Escape or a click outside closes the popover and returns focus to
+the funnel; it is kept inside the viewport (the rightmost columns open right-aligned) and never fetches — it
+works on the rows already on screen. An existing bound reopens in the input exactly as it was entered (money as
+WoW coins), so it always parses straight back. The Market's **Item** search box and **Demand** segmented bar
+stay where they were.
+
+On **Market** the column filters live in the URL like everything else (`src/lib/columnFilters.ts`):
+`verdict=GREAT+BUY,GOOD+BUY` (the verdicts themselves), `low30_min=2000&low30_max=50000` (whole copper),
+`min_price_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
+`sold_min=50`, `dos_max=3.5`, `relist_min=2`. Defaults stay off the URL, picks are written in option order
+(canonical), only well-formed values are read back (junk numbers, unknown options, flags other than `1`,
+integers past 2^53 are ignored), and a URL may carry both a preset and a column filter — both apply. The
+**Deals** filters last for the page visit only.
+
+Hovering (or keyboard-focusing) an item cell or a column label shows a **WoW-style tooltip** that follows the
+cursor: `position: fixed` 14 px beside the pointer, flipped and clamped inside the viewport at the edges,
+`pointer-events: none` so it never flickers under the mouse, and gone on leave, blur, scroll, Escape, or
+navigation. It is built from the row already on screen — no extra fetches — and never appears on a coarse
+(touch) pointer, so a tap goes straight to the item. Column labels explain themselves the same way (what Low30
+is, how the verdict is computed); an item cell shows the card for its board — on Market the icon and
+quality-colored name, `#id · kind`, the verdict sentence, Now / Min with a `bait?` mark, the 24 h and 7-day
+medians with ±%, the vendor price, the best buy & sell windows, supply, sold/day, DoS, relist, and demand; on
+Deals the buy-at → reference → profit line, the disenchant breakdown, or the craft's material cost → sale with its
+top reagents.
 
 ## Best Time to Buy & Sell
 
@@ -207,7 +252,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, UI (SSR), router/API, money, mock API
+npm test               # vitest: middleware/auth, KV routes (incl. deals), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), floating placement, deals columns, UI (SSR + happy-dom), router/API, money, mock API
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -239,10 +284,13 @@ functions/_lib/ops.ts            public freshness allow-list redactor for GET /a
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market (ops, catalog, deals, items/:shard, tooltip), admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` payload types
-src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
+src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"; parseMoneyInput reads a filter bound as a person types it (5g, 2g 50s, 1.5g, plain number = gold)
+src/lib/columnFilters.ts         per-column filter engine: money / number / pct / timing / text / select specs, matching, null-last sorting, chip text, bound input parsing, Market URL codec (canonical keys)
+src/lib/floating.ts              placement for the anchored popover and the cursor-following tooltip: clamp + flip inside the viewport (pure geometry)
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
 src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
+src/lib/deals.ts                Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
 src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals
 src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
@@ -254,7 +302,7 @@ src/components/Money.tsx         copper as gold/silver/copper-tinted spans
 src/components/ItemIcon.tsx      Blizzard item icon with a quality-tinted frame; same-size placeholder when missing or failed
 src/components/StarButton.tsx    the browser-local star toggle (compact row button or labelled on Item Detail)
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
-src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge
+src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel), ColumnFilterPopover, FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
 src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock

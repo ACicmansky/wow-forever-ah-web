@@ -62,10 +62,10 @@ describe("inUtcWindow", () => {
 describe("preset views", () => {
   test("the four presets: demand gate + own ranking, applied onto a query", () => {
     expect(CATALOG_PRESETS.map((p) => p.id)).toEqual(["top-drops", "instant-buys", "sell-window", "high-demand"]);
-    expect(applyPreset(DEFAULT_CATALOG_QUERY, "top-drops")).toMatchObject({ preset: "top-drops", demand: "MED+", sortBy: "delta_pct", sortDir: "asc" });
-    expect(applyPreset(DEFAULT_CATALOG_QUERY, "instant-buys")).toMatchObject({ preset: "instant-buys", demand: "all", sortBy: "vendor_profit", sortDir: "desc" });
-    expect(applyPreset(DEFAULT_CATALOG_QUERY, "sell-window")).toMatchObject({ preset: "sell-window", demand: "MED+", sortBy: "best_sell_pct", sortDir: "desc" });
-    expect(applyPreset(DEFAULT_CATALOG_QUERY, "high-demand")).toMatchObject({ preset: "high-demand", demand: "HIGH", sortBy: "abs_delta_pct", sortDir: "desc" });
+    expect(applyPreset(DEFAULT_CATALOG_QUERY, "top-drops")).toMatchObject({ preset: "top-drops", demand: ["HIGH", "MED"], sortBy: "delta_pct", sortDir: "asc" });
+    expect(applyPreset(DEFAULT_CATALOG_QUERY, "instant-buys")).toMatchObject({ preset: "instant-buys", demand: [], sortBy: "vendor_profit", sortDir: "desc" });
+    expect(applyPreset(DEFAULT_CATALOG_QUERY, "sell-window")).toMatchObject({ preset: "sell-window", demand: ["HIGH", "MED"], sortBy: "best_sell_pct", sortDir: "desc" });
+    expect(applyPreset(DEFAULT_CATALOG_QUERY, "high-demand")).toMatchObject({ preset: "high-demand", demand: ["HIGH"], sortBy: "abs_delta_pct", sortDir: "desc" });
     for (const preset of CATALOG_PRESETS) expect(DEFAULT_SORT_DIR[preset.sortKey], preset.id).toBe(applyPreset(DEFAULT_CATALOG_QUERY, preset.id).sortDir);
     // The preset-only rankings have labels but no table column.
     expect(TABLE_SORT_KEYS).not.toContain("vendor_profit");
@@ -91,7 +91,7 @@ describe("preset views", () => {
     expect(resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, sortBy: "vendor_profit", sortDir: "desc" })).toEqual(DEFAULT_CATALOG_QUERY);
     expect(resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, sortBy: "abs_delta_pct", sortDir: "desc" })).toEqual(DEFAULT_CATALOG_QUERY);
     expect(
-      resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, search: "lotus", demand: "HIGH", sortBy: "low30", sortDir: "asc" }),
+      resetCatalogFilters({ ...DEFAULT_CATALOG_QUERY, search: "lotus", demand: ["HIGH"], sortBy: "low30", sortDir: "asc" }),
     ).toEqual({ ...DEFAULT_CATALOG_QUERY, sortBy: "low30", sortDir: "asc" });
   });
 

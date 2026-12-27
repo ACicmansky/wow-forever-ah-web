@@ -1,31 +1,33 @@
 /**
- * Shareable URL state: the Market's search, filters, sort, starred / preset view and page, the Item
- * Detail chart range, and the Deals tab all live in `location.search`, so a copied URL reopens the same
- * view. Defaults are omitted (the bare `/` is the default Market) and anything invalid or unknown falls
+ * Shareable URL state: the Market's search, filters, per-column filters, sort, starred / preset view and page,
+ * the Item Detail chart range, and the Deals tab all live in `location.search`, so a copied URL reopens the
+ * same view. Defaults are omitted (the bare `/` is the default Market) and anything invalid or unknown falls
  * back to its default instead of failing.
  */
 import {
   CATALOG_QUALITIES,
   DEFAULT_CATALOG_QUERY,
   DEFAULT_SORT_DIR,
+  MARKET_FILTERS,
   SORT_LABELS,
   applyPreset,
   isCatalogPreset,
+  parseDemandSet,
   presetById,
-  type CatalogDemandFilter,
+  demandGate,
   type CatalogKindFilter,
   type CatalogQuery,
   type CatalogSortKey,
   type ChartRange,
   type SortDir,
 } from "./market";
+import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
-const DEMANDS: readonly CatalogDemandFilter[] = ["all", "HIGH", "MED+"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
 const RANGES: readonly ChartRange[] = ["24h", "3d", "7d"];
 const DIRECTIONS: readonly SortDir[] = ["asc", "desc"];
-const MARKET_KEYS = new Set(["q", "kind", "demand", "quality", "random", "starred", "preset", "sort", "dir", "page"]);
+const MARKET_KEYS = new Set(["q", "kind", "demand", "quality", "random", "starred", "preset", "sort", "dir", "page", ...MARKET_FILTERS.flatMap(filterParamKeys)]);
 
 export const DEALS_TABS = ["buy_resell", "disenchant", "crafts"] as const;
 export type DealsTab = (typeof DEALS_TABS)[number];
@@ -56,13 +58,14 @@ export function parseMarketQuery(search: string): MarketUrlState | null {
   const query: CatalogQuery = {
     search: params.get("q") ?? "",
     kind: one(params, "kind", KINDS, "all"),
-    demand: one(params, "demand", DEMANDS, "all"),
+    demand: parseDemandSet(params.get("demand")),
     quality: rawQuality && QUALITIES.has(rawQuality) ? rawQuality : "all",
     hideRandomSuffix: params.get("random") !== "0", // hiding random-suffix greens is the default
     sortBy,
     sortDir: one(params, "dir", DIRECTIONS, DEFAULT_SORT_DIR[sortBy]),
     starred: params.get("starred") === "1",
     preset: null,
+    columns: parseFilterState(params, MARKET_FILTERS),
   };
   const preset = params.get("preset");
   return { query: applyPreset(query, isCatalogPreset(preset) ? preset : null), page: Number.isSafeInteger(rawPage) && rawPage > 1 ? rawPage : 1 };
@@ -75,13 +78,18 @@ export function marketSearch({ query, page }: MarketUrlState): string {
   const presetDir = preset ? DEFAULT_SORT_DIR[preset.sortKey] : null;
   if (query.search) params.set("q", query.search);
   if (query.kind !== "all") params.set("kind", query.kind);
-  if (query.demand !== "all" && query.demand !== preset?.demand) params.set("demand", query.demand);
+  // A named demand gate keeps its short form (and is left out when it is the preset's own); any other
+  // checkbox combination is written as a comma-joined list.
+  const gate = demandGate(query.demand);
+  if (gate === null) params.set("demand", query.demand.join(","));
+  else if (gate !== "all" && gate !== preset?.demand) params.set("demand", gate);
   if (query.quality !== "all") params.set("quality", query.quality);
   if (!query.hideRandomSuffix) params.set("random", "0");
   if (query.starred) params.set("starred", "1");
   if (query.preset) params.set("preset", query.preset);
   if (query.sortBy !== DEFAULT_CATALOG_QUERY.sortBy && query.sortBy !== preset?.sortKey) params.set("sort", query.sortBy);
   if (query.sortDir !== DEFAULT_SORT_DIR[query.sortBy] && query.sortDir !== presetDir) params.set("dir", query.sortDir);
+  writeFilterState(params, MARKET_FILTERS, query.columns);
   if (page > 1) params.set("page", String(page));
   const text = params.toString();
   return text ? `?${text}` : "";

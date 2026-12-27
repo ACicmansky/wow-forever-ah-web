@@ -226,11 +226,11 @@ describe("filterAndSortCatalog", () => {
   });
 
   test("filters by demand confidence and quality", () => {
-    const high = filterAndSortCatalog(SAMPLE_ITEMS, { demand: "HIGH" });
+    const high = filterAndSortCatalog(SAMPLE_ITEMS, { demand: ["HIGH"] });
     expect(high.every((i) => i.demand_conf === "HIGH")).toBe(true);
     expect(high).toHaveLength(3);
 
-    const medPlus = filterAndSortCatalog(SAMPLE_ITEMS, { demand: "MED+" });
+    const medPlus = filterAndSortCatalog(SAMPLE_ITEMS, { demand: ["HIGH", "MED"] });
     expect(medPlus.every((i) => i.demand_conf === "HIGH" || i.demand_conf === "MED")).toBe(true);
     expect(medPlus).toHaveLength(5);
 
