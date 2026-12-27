@@ -7,8 +7,9 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
   Cinzel headings, gold/silver/copper coin tints). No UI kit, no state library.
 - **Edge:** Cloudflare Pages Functions (`functions/`). A single `_middleware.ts` is the whole auth boundary;
   `catalog`, `deals`, `crafts`, `items:0`…`items:15`, `tooltip_lua`, and the gzipped admin keys are streamed straight from KV untouched
-  (no catalog/shard JSON parsing in the Worker; only `GET /api/market/ops` redacts the small `ops` summary and
-  the validated `config:alerts` write parses JSON).
+  for the browser (no catalog/shard JSON parsing on those routes); the Worker parses a gzip key only where it must — `GET /api/market/ops`
+  redacts the small `ops` summary, the validated `config:alerts` write parses JSON, and the [MCP endpoint](#mcp-endpoint-apimarketmcp)
+  gunzips `catalog` / `crafts` / `deals` to answer its read-only tools).
 - **Data:** the `schema_version: 1` payloads written by `wow-forever-config` → `tools/ah_web_export.py`
   (keys `ops`, `catalog`, `deals`, `items:0`…`items:15`, `alert_candidates`, plain-JSON `config:alerts`) and `tools/ah_crafts.py`
   (key `crafts`: every tracked recipe priced once), plus the
@@ -30,6 +31,7 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | `/alerts` | public shell, but the page needs a session: signed-out visitors land on `/login?next=/alerts` and return to it (query kept, e.g. `?add=<id>`) after signing in |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
 | `/api/market/ops`, `/api/market/catalog`, `/api/market/deals`, `/api/market/crafts`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
+| `POST /api/market/mcp` | the read-only [MCP endpoint](#mcp-endpoint-apimarketmcp) for AI agents, behind the same market gate (public while `PUBLIC_MARKET=true`; otherwise the session cookie or a Bearer token); `GET` / `DELETE` answer `405` |
 | `/api/admin/ops`, `/api/admin/alert-candidates`, `/api/admin/config` | session cookie, always; or a [Bearer token](#bot-access) (`BOT_TOKEN_WRITE` to save) |
 
 Opening the read-only market publicly is the one `PUBLIC_MARKET === "true"` check (`isPublicMarket` in
@@ -318,6 +320,66 @@ token is configured; with either in place a bad credential is a plain `401`.
   on the next deployment, so the old token is still accepted until that deployment is live. Remove both secrets
   and redeploy to turn bot access off. Never commit a token — they live only in the Pages project.
 
+## MCP endpoint (`/api/market/mcp`)
+
+Connect Claude, Cursor, Claude Code, or any MCP-speaking agent straight to the live market: a **read-only, stateless
+Streamable-HTTP MCP server** (JSON-RPC 2.0, protocol `2025-06-18`) mounted under the market gate — public while
+`PUBLIC_MARKET=true`, otherwise exactly the other market routes' credentials (the session cookie, `Bearer <BOT_TOKEN_READ>`,
+or `Bearer <BOT_TOKEN_WRITE>`; anonymous → `401`). It reads only the `catalog`, `crafts`, and `deals` KV keys — never
+writes, never calls out — and every tool answers one JSON-RPC response (`Content-Type: application/json`,
+`Cache-Control: no-store`): no SSE stream and no `Mcp-Session-Id`, so `GET` and `DELETE` are `405` with `Allow: POST`.
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `search_items` | `q` (name fragment, case-insensitive, or an exact numeric item id), `demand?` `HIGH\|MED\|LOW`, `kind?` `commodity\|equipment\|other`, `limit?` 1..50 (default 20) | Hits ranked by exact id, then name prefix, then substring (most traded first within each) with min / low30 / 7-day median in copper and `g/s/c`, `vs_7d_pct`, demand, supply, sold/day, and the price verdict; `total` counts every match |
+| `get_item_price` | `item_id` | The full price card: copper + `g/s/c` for min, low30, 7-day and 24-hour medians, and the vendor sell price; `verdict` with its plain-English `verdict_text`; demand, supply, sold/day, days of supply, relist noise; best UTC buy / sell windows; `icon_url`; and `crafts` — the recipes that craft it or spend it as a reagent (best profit first) — when the item has a craft role |
+| `top_crafts` | `profession?`, `min_skill?` / `max_skill?` (required-skill interval), `min_demand?` `HIGH\|MED\|ALL`, `min_net_copper?`, `include_bop?`, `spec?`, `item_id?` (recipes crafting or spending it, each tagged with its `role`), `limit?` 1..50 | Recipes by net profit descending under the board's honest default gates (BoP hidden; MED / HIGH demand with ≥ 1 sale/day), each with the output (name joined from `catalog`), skill bands, `boe`, `deposit` (`null` when the exporter never knew it), mat cost / sale price / net profit in copper and `g/s/c`, margin, sold/day, and the reagent breakdown with unit price and `source` (`ah`, `vendor`, `subcraft`); unknown values are `null` |
+| `find_deals` | `kind?` `buy_resell\|disenchant\|crafts`, `limit?` 1..50 | The `deals` board's rows as exported, best net profit first — one board by `kind`, or the `counts` plus the top rows of all three when omitted |
+
+Amounts are integer copper (10000 = 1 gold); every `*_copper` field rides with a `g/s/c` string. Unknown tool →
+JSON-RPC `-32602` with the allowed names, a bad argument → `-32602` naming the field and the fix, an unknown method →
+`-32601`, a non-envelope body → `-32600`, malformed JSON → `-32700`, a body over 16 KB → `413`, a KV value that is not
+readable gzip JSON → `-32603` (a fixed message — never a stack). Notifications (`notifications/initialized`, …) get
+`202` with an empty body. A key the hourly export has not published yet is a normal result with `isError: true` and
+`dataset not yet published`, so the model can say so instead of guessing.
+
+**Claude.ai / Claude Desktop** → Settings → Connectors → *Add custom connector* → name it `wow-forever-ah` and use the
+URL `https://<your-pages-domain>/api/market/mcp` (sign in with a Bearer token when the market is private).
+
+**Claude Code:**
+
+```sh
+claude mcp add --transport http wow-forever-ah https://<your-pages-domain>/api/market/mcp
+```
+
+**Cursor** — `.cursor/mcp.json` in the project (or `~/.cursor/mcp.json` globally); add the `headers` block only for a private market:
+
+```json
+{
+  "mcpServers": {
+    "wow-forever-ah": {
+      "url": "https://<your-pages-domain>/api/market/mcp",
+      "headers": { "Authorization": "Bearer <BOT_TOKEN_READ>" }
+    }
+  }
+}
+```
+
+**curl** — each line is one stateless request (the Bearer header is only needed when `PUBLIC_MARKET` is off):
+
+```sh
+MCP=https://<your-pages-domain>/api/market/mcp
+AUTH='Authorization: Bearer <BOT_TOKEN_READ>'
+curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'   # 202, no body
+curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"top_crafts","arguments":{"profession":"Leatherworking","min_skill":250,"max_skill":300}}}'
+```
+
+The same server runs locally with `npm run dev:edge` once the KV keys are seeded (see below) at `http://localhost:8788/api/market/mcp`.
+
 ## Local development
 
 ```sh
@@ -341,7 +403,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes (incl. deals + crafts), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, crafts engine + URL codec, UI (SSR + happy-dom), Market / Deals / Crafts / Item Detail pages (happy-dom), router/API, money, mock API
+npm test               # vitest: middleware/auth, KV routes (incl. deals + crafts), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, crafts engine + URL codec, UI (SSR + happy-dom), Market / Deals / Crafts / Item Detail pages (happy-dom), router/API, money, mock API, MCP endpoint
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -368,10 +430,11 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 ```
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
-functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual")
+functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual") + readGzipJson (DecompressionStream) for the keys the Worker must parse
+functions/_lib/mcp.ts           the read-only MCP tools (search_items, get_item_price, top_crafts, find_deals) over catalog / crafts / deals: argument validation, in-place row scans, g/s/c helpers
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
-functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip), admin routes
+functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip, mcp), admin routes
 src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` and `crafts` payload types
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"; parseMoneyInput reads a filter bound as a person types it (5g, 2g 50s, 1.5g, plain number = gold)
 src/lib/columnFilters.ts         per-column filter engine: money / number / pct / timing / text / select specs, matching, null-last sorting, chip text, bound input parsing, Market URL codec (canonical keys)
