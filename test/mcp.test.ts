@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import catalogFixture from "../fixtures/catalog.json";
 import craftsFixture from "../fixtures/crafts.json";
 import dealsFixture from "../fixtures/deals.json";
@@ -77,9 +77,8 @@ test("initialize: the server card, echoing a supported protocol revision, no ses
       },
     });
   }
-  // The revision a client sends on later requests (the MCP-Protocol-Version header) counts when the params omit it.
   const header = await rpc(live(), JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }), { "MCP-Protocol-Version": "2025-03-26" });
-  expect((await read(header)).result.protocolVersion).toBe("2025-03-26");
+  expect((await read(header)).result.protocolVersion).toBe("2025-06-18");
 });
 
 test("ping answers an empty result; string and null ids are echoed as sent", async () => {
@@ -88,12 +87,15 @@ test("ping answers an empty result; string and null ids are echoed as sent", asy
   }
 });
 
-test("notifications get no response: 202 with an empty body, known or not", async () => {
+test("notifications get no response: 202 with an empty body, known or not; a notifications/* message with an id is -32601", async () => {
   for (const msg of [{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }]) {
     const res = await request(live(), msg);
     expect(res.status).toBe(202);
     expect(await res.text()).toBe("");
   }
+  const withId = await request(live(), { jsonrpc: "2.0", id: 9, method: "notifications/initialized" });
+  expect(withId.status).toBe(200);
+  expect(await read(withId)).toEqual({ jsonrpc: "2.0", id: 9, error: { code: -32601, message: "Method not found: notifications/initialized" } });
 });
 
 test("tools/list names the four read-only tools with object schemas that allow no stray keys", async () => {
@@ -107,8 +109,18 @@ test("tools/list names the four read-only tools with object schemas that allow n
     expect(tool.inputSchema.additionalProperties).toBe(false);
   }
   expect(result.tools[0].inputSchema).toMatchObject({ required: ["q"], properties: { q: { type: "string" }, demand: { enum: ["HIGH", "MED", "LOW"] }, kind: { enum: ["commodity", "equipment", "other"] }, limit: { minimum: 1, maximum: 50 } } });
-  expect(result.tools[1].inputSchema).toMatchObject({ required: ["item_id"], properties: { item_id: { type: "integer", minimum: 1 } } });
-  expect(result.tools[2].inputSchema.properties).toMatchObject({ profession: { type: "string" }, min_skill: { type: "integer" }, max_skill: { type: "integer" }, min_demand: { enum: ["HIGH", "MED", "ALL"] }, min_net_copper: { type: "number" }, include_bop: { type: "boolean" }, spec: { type: "string" }, item_id: { type: "integer" }, limit: { minimum: 1, maximum: 50 } });
+  expect(result.tools[1].inputSchema).toMatchObject({ required: ["item_id"], properties: { item_id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } });
+  expect(result.tools[2].inputSchema.properties).toMatchObject({
+    profession: { type: "string", minLength: 1, maxLength: 60 },
+    min_skill: { type: "integer", minimum: 0, maximum: 9999 },
+    max_skill: { type: "integer", minimum: 0, maximum: 9999 },
+    min_demand: { enum: ["HIGH", "MED", "ALL"] },
+    min_net_copper: { type: "number" },
+    include_bop: { type: "boolean" },
+    spec: { type: "string", minLength: 1, maxLength: 60 },
+    item_id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    limit: { minimum: 1, maximum: 50 },
+  });
   expect(result.tools[2].inputSchema.required).toBeUndefined();
   expect(result.tools[3].inputSchema.properties).toMatchObject({ kind: { enum: ["buy_resell", "disenchant", "crafts"] }, limit: { minimum: 1, maximum: 50 } });
 });
@@ -165,6 +177,7 @@ test("tools/call: an unknown tool, a missing name, or bad arguments are -32602 w
     [{ name: "get_price", arguments: { item_id: 1 } }, /Unknown tool "get_price". Available: search_items, get_item_price, top_crafts, find_deals/],
     [{}, /needs params\.name/],
     [{ name: "search_items", arguments: "Thorium" }, /arguments must be an object/],
+    [{ name: "find_deals", arguments: null }, /arguments must be an object/],
     [{ name: "search_items", arguments: {} }, /q is required/],
     [{ name: "search_items", arguments: { q: 12359 } }, /q must be a string/],
     [{ name: "search_items", arguments: { q: "  " } }, /q must not be empty/],
@@ -289,7 +302,7 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
     icon_url: null,
     crafts: {
       crafted_by: [], // nothing crafts Thorium Bar; it is an ore smelt outside the tracked pool
-      used_in: [{ spell_id: 18555, profession: "Engineering", skill_req: 260, output_item_id: 15993, output_name: null, net_profit_copper: null }],
+      used_in: [{ spell_id: 18555, profession: "Engineering", skill_req: 260, output_item_id: 15993, output_name: null, net_profit_copper: null, net_profit: null }],
       used_in_total: 1,
     },
     generated_at: "2026-12-19T18:44:55Z",
@@ -298,7 +311,7 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
   // Arcanite Bar is both crafted (best profit first) and spent, with the spending recipe's output named.
   expect((await data(live(), "get_item_price", { item_id: 12361 })).crafts).toEqual({
     crafted_by: [{ spell_id: 17580, profession: "Alchemy", skill_req: 275, net_profit_copper: 6430, net_profit: "64s 30c" }],
-    used_in: [{ spell_id: 17192, profession: "Blacksmithing", skill_req: 265, output_item_id: 15872, output_name: "Arcanite Skeleton Key", net_profit_copper: 12842 }],
+    used_in: [{ spell_id: 17192, profession: "Blacksmithing", skill_req: 265, output_item_id: 15872, output_name: "Arcanite Skeleton Key", net_profit_copper: 12842, net_profit: "1g 28s 42c" }],
     used_in_total: 1,
   });
 
@@ -424,6 +437,60 @@ test("find_deals: one board by kind, or the counts plus the top rows of each; be
   expect(capped.disenchant).toHaveLength(1);
   expect(capped.crafts).toHaveLength(1);
   expect((await data(live(), "find_deals", { kind: "crafts", limit: 1 })).deals).toHaveLength(1);
+});
+
+test("KV payloads are cached per isolate for 60s, missing keys are never cached, and top_crafts loads in parallel", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = new Map<string, ArrayBuffer>();
+    const reads: string[] = [];
+    const started: string[] = [];
+    const release: (() => void)[] = [];
+    let markBothStarted!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      markBothStarted = resolve;
+    });
+    const kv = {
+      get: (key: string) => {
+        reads.push(key);
+        const value = store.get(key) ?? null;
+        if (key === "crafts" || key === "catalog") {
+          started.push(key);
+          if (started.length === 2) markBothStarted();
+          if (started.length <= 2) {
+            return new Promise<ArrayBuffer | null>((resolve) => {
+              release.push(() => resolve(value));
+            });
+          }
+        }
+        return Promise.resolve(value);
+      },
+    } as unknown as KVNamespace;
+    const env: Env = { AH_KV: kv, PUBLIC_MARKET: "true" };
+
+    expect(await failure(env, "find_deals")).toContain('KV key "deals" is missing');
+    expect(reads).toEqual(["deals"]);
+    store.set("deals", DEALS_GZ);
+    expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
+    expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
+    expect(reads).toEqual(["deals", "deals"]);
+
+    vi.advanceTimersByTime(60_000);
+    expect((await data(env, "find_deals")).counts.buy_resell).toBe(2);
+    expect(reads).toEqual(["deals", "deals", "deals"]);
+
+    store.set("crafts", CRAFTS_GZ);
+    store.set("catalog", CATALOG_GZ);
+    const pending = data(env, "top_crafts", { profession: "Leatherworking" });
+    await bothStarted;
+    expect(started).toEqual(["crafts", "catalog"]);
+    for (const fn of release) fn();
+    expect((await pending).total).toBe(4);
+    expect((await data(env, "top_crafts", { profession: "Leatherworking" })).total).toBe(4);
+    expect(reads).toEqual(["deals", "deals", "deals", "crafts", "catalog"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the market gate applies: public with PUBLIC_MARKET=true, otherwise 401 without a credential and open with BOT_TOKEN_READ", async () => {

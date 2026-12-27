@@ -37,6 +37,9 @@ export const INSTRUCTIONS =
 const UNKNOWN = -1; // the crafts payload's "unknown" marker: never null, never a real zero
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
+const MAX_FILTER_LEN = 60;
+const MAX_SKILL = 9999;
+const KV_CACHE_TTL_MS = 60_000;
 const DEMAND_LEVELS = ["HIGH", "MED", "LOW"] as const satisfies readonly DemandConfidence[];
 const DEMAND_GATES = ["HIGH", "MED", "ALL"] as const;
 const ITEM_KINDS = ["commodity", "equipment", "other"] as const;
@@ -169,11 +172,33 @@ const notPublished = (key: string): CallToolResult =>
 const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }], isError: false });
 const fail = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
+const kvCache = new WeakMap<KV, Map<string, { value: unknown; expiresAt: number }>>();
+
+async function readCached(kv: KV, key: string): Promise<unknown> {
+  const now = Date.now();
+  let entries = kvCache.get(kv);
+  const hit = entries?.get(key);
+  if (hit && hit.expiresAt > now) return hit.value;
+  entries?.delete(key);
+  const value = await readGzipJson(kv, key);
+  if (value !== null) {
+    if (!entries) {
+      entries = new Map();
+      kvCache.set(kv, entries);
+    }
+    entries.set(key, { value, expiresAt: now + KV_CACHE_TTL_MS });
+  }
+  return value;
+}
+
 async function loadCatalog(kv: KV): Promise<CatalogPayload | null> {
-  return (await readGzipJson(kv, "catalog")) as CatalogPayload | null;
+  return (await readCached(kv, "catalog")) as CatalogPayload | null;
 }
 async function loadCrafts(kv: KV): Promise<CraftsPayload | null> {
-  return (await readGzipJson(kv, "crafts")) as CraftsPayload | null;
+  return (await readCached(kv, "crafts")) as CraftsPayload | null;
+}
+async function loadDeals(kv: KV): Promise<DealsPayload | null> {
+  return (await readCached(kv, "deals")) as DealsPayload | null;
 }
 
 interface PriceFields {
@@ -353,7 +378,7 @@ async function craftRoles(kv: KV, catalog: CatalogPayload, itemId: number): Prom
     used_in: usedIn
       .sort(byNet)
       .slice(0, 20)
-      .map(({ net, ...entry }) => ({ ...entry, output_name: names.get(entry.output_item_id)?.name ?? null, net_profit_copper: net })),
+      .map(({ net, ...entry }) => ({ ...entry, output_name: names.get(entry.output_item_id)?.name ?? null, net_profit_copper: net, net_profit: fmt(net) })),
     used_in_total: usedIn.length,
   };
 }
@@ -415,9 +440,8 @@ interface TopCraftsArgs {
 }
 
 async function topCrafts(args: TopCraftsArgs, kv: KV): Promise<CallToolResult> {
-  const crafts = await loadCrafts(kv);
+  const [crafts, catalog] = await Promise.all([loadCrafts(kv), loadCatalog(kv)]);
   if (!crafts) return notPublished("crafts");
-  const catalog = await loadCatalog(kv);
   if (!catalog) return notPublished("catalog");
   // A pick must name a table entry (ignoring case); an unknown one is a usage error, so the options are listed back.
   const profession = args.profession === undefined ? undefined : foldMatch(crafts.professions, args.profession);
@@ -529,7 +553,7 @@ interface DealsArgs {
 }
 
 async function findDeals(args: DealsArgs, kv: KV): Promise<CallToolResult> {
-  const deals = (await readGzipJson(kv, "deals")) as DealsPayload | null;
+  const deals = await loadDeals(kv);
   if (!deals) return notPublished("deals");
   // The exporter's rows as they are, best net profit first.
   const top = (rows: readonly { net_profit: number }[]): { net_profit: number }[] => rows.slice().sort((a, b) => b.net_profit - a.net_profit).slice(0, args.limit);
@@ -617,7 +641,7 @@ const TOOLS: readonly ToolSpec[] = [
       + "Use search_items first when the id is unknown. " + COPPER,
     inputSchema: {
       type: "object",
-      properties: { item_id: { ...STRING("The exact item id."), type: "integer", minimum: 1 } },
+      properties: { item_id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: "The exact item id." } },
       required: ["item_id"],
       additionalProperties: false,
     },
@@ -630,20 +654,20 @@ const TOOLS: readonly ToolSpec[] = [
   tool<TopCraftsArgs>({
     name: "top_crafts",
     description: "The most profitable recipes of the live crafts board, net profit descending. By default BoP outputs are hidden and a craft "
-      + "needs MED / HIGH demand with at least one sale per day (open that up with include_bop or min_demand \"ALL\"). Each craft carries the "
+      + "needs MED / HIGH demand with at least one confident sale (sold/day > 0; open that up with include_bop or min_demand \"ALL\"). Each craft carries the "
       + "output (name joined from the catalog), skill bands, BoP flag, deposit (null when unknown), mat cost / sale price / net profit, margin, "
       + "sold per day, and the reagent breakdown with unit price and source (ah, vendor, subcraft). Unknown values are null. " + COPPER,
     inputSchema: {
       type: "object",
       properties: {
-        profession: STRING("Profession as the board names it, e.g. \"Leatherworking\" (case-insensitive)."),
-        min_skill: { type: "integer", minimum: 0, description: "Lowest required skill (orange) to keep." },
-        max_skill: { type: "integer", minimum: 0, description: "Highest required skill (orange) to keep." },
+        profession: { ...STRING("Profession as the board names it, e.g. \"Leatherworking\" (case-insensitive)."), minLength: 1, maxLength: MAX_FILTER_LEN },
+        min_skill: { type: "integer", minimum: 0, maximum: MAX_SKILL, description: "Lowest required skill (orange) to keep." },
+        max_skill: { type: "integer", minimum: 0, maximum: MAX_SKILL, description: "Highest required skill (orange) to keep." },
         min_demand: ENUM(DEMAND_GATES, "HIGH = only HIGH demand; MED = MED or HIGH (default); ALL = no demand gate."),
         min_net_copper: { type: "number", description: "Keep only crafts with at least this net profit in copper." },
         include_bop: { type: "boolean", description: "Also return bind-on-pickup outputs (hidden by default).", default: false },
-        spec: STRING("Specialization as the board names it, e.g. \"Elemental Leatherworking\" (case-insensitive)."),
-        item_id: { type: "integer", minimum: 1, description: "Only the recipes that craft this item or spend it as a reagent (role is set on each)." },
+        spec: { ...STRING("Specialization as the board names it, e.g. \"Elemental Leatherworking\" (case-insensitive)."), minLength: 1, maxLength: MAX_FILTER_LEN },
+        item_id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: "Only the recipes that craft this item or spend it as a reagent (role is set on each)." },
         limit: LIMIT_SCHEMA,
       },
       additionalProperties: false,
@@ -651,13 +675,13 @@ const TOOLS: readonly ToolSpec[] = [
     parse: (raw) => {
       const r = new ArgReader(raw, ["profession", "min_skill", "max_skill", "min_demand", "min_net_copper", "include_bop", "spec", "item_id", "limit"]);
       return r.finish({
-        profession: r.string("profession", 60, false),
-        min_skill: r.int("min_skill", 0, 9999),
-        max_skill: r.int("max_skill", 0, 9999),
+        profession: r.string("profession", MAX_FILTER_LEN, false),
+        min_skill: r.int("min_skill", 0, MAX_SKILL),
+        max_skill: r.int("max_skill", 0, MAX_SKILL),
         min_demand: r.pick("min_demand", DEMAND_GATES) ?? "MED",
         min_net_copper: r.number("min_net_copper"),
         include_bop: r.boolean("include_bop", false),
-        spec: r.string("spec", 60, false),
+        spec: r.string("spec", MAX_FILTER_LEN, false),
         item_id: r.int("item_id", 1, Number.MAX_SAFE_INTEGER),
         limit: r.int("limit", 1, MAX_LIMIT, DEFAULT_LIMIT),
       });

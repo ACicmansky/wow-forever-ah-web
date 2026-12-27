@@ -52,14 +52,13 @@ async function readBody(request: Request): Promise<string | null> {
 }
 
 /** `initialize`, `ping`, `tools/list`, and `tools/call` — everything else is `-32601`. */
-async function dispatch(method: string, msg: Json, request: Request, kv: KVNamespace): Promise<Response> {
+async function dispatch(method: string, msg: Json, kv: KVNamespace): Promise<Response> {
   const id = msg.id;
   switch (method) {
     case "initialize": {
-      // Echo the client's revision when it is one this server implements (the `MCP-Protocol-Version` header of
-      // later requests counts too); otherwise answer with the newest one it does.
+      // Echo the client's revision when it is one this server implements; otherwise answer with the newest one it does.
       const params = isRecord(msg.params) ? msg.params : {};
-      const requested = params.protocolVersion ?? request.headers.get("MCP-Protocol-Version");
+      const requested = params.protocolVersion;
       const protocolVersion = typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSION;
       return result(id, { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS });
     }
@@ -70,7 +69,7 @@ async function dispatch(method: string, msg: Json, request: Request, kv: KVNames
     case "tools/call": {
       const params = msg.params;
       if (!isRecord(params) || typeof params.name !== "string") return error(id, INVALID_PARAMS, "Invalid params: tools/call needs params.name (the tool to run)");
-      const args = params.arguments ?? {};
+      const args = params.arguments === undefined ? {} : params.arguments;
       if (!isRecord(args)) return error(id, INVALID_PARAMS, "Invalid params: params.arguments must be an object");
       try {
         return result(id, await callTool(params.name, args, kv));
@@ -99,8 +98,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   if (msg.id !== undefined && !isId(msg.id)) return error(null, INVALID_REQUEST, "Invalid Request: id must be a string, number, or null");
   // A notification (no id, like notifications/initialized) gets no response at all.
-  if (msg.id === undefined || msg.method.startsWith("notifications/")) return new Response(null, { status: 202 });
-  return dispatch(msg.method, msg, request, env.AH_KV);
+  if (msg.id === undefined) return new Response(null, { status: 202 });
+  return dispatch(msg.method, msg, env.AH_KV);
 };
 
 /** Stateless: `GET` (no SSE stream), `DELETE` (no session to end), and anything else is `405` with `Allow: POST`. */
