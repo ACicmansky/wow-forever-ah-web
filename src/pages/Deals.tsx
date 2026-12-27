@@ -1,19 +1,33 @@
 /**
  * Public deals board (KV `deals`): Buy & Resell · Disenchant Flips · Known Crafts, one tab in the URL.
- * Every figure is the collector's own, net of the 5% AH cut; the page only presents it.
+ * Every figure is the collector's own, net of the 5% AH cut; the page only presents it. Each table sorts by
+ * any column and filters per header (client-side, kept per tab), and the item cell carries the WoW hover
+ * tooltip.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
-import { catalogIconBaseUrl, fetchDeals, formatCompactDeltaPct, formatRate, itemDisplayName } from "../lib/market";
+import { activeChips, filterRows, sortRows, withoutFilter } from "../lib/columnFilters";
+import type { Column, FilterState, FilterValue, SortState } from "../lib/columnFilters";
+import { colWidth } from "../lib/tablePrefs";
+import { BUY_RESELL_COLUMNS, DISENCHANT_COLUMNS, craftsColumns, formatDealPct } from "../lib/deals";
+import { catalogIconBaseUrl, fetchDeals, formatCompactDeltaPct, formatRate, itemDisplayName, qualityClass } from "../lib/market";
 import { localWindow, timeZoneLabel } from "../lib/timing";
 import { formatAge } from "../lib/useOps";
 import { DEALS_TABS, dealsPath, parseDealsTab } from "../lib/url";
 import type { DealsTab } from "../lib/url";
 import { generatedAtMs } from "../types/ah";
-import type { CraftDeal, DealsPayload, DisenchantDeal } from "../types/ah";
+import type { BuyResellDeal, DealsPayload } from "../types/ah";
 import { ItemIcon } from "../components/ItemIcon";
 import { Money } from "../components/Money";
+import { ColumnHeader } from "../components/market/ColumnHeader";
+import { ColumnsPicker } from "../components/market/ColumnsPicker";
+import { FilterChips } from "../components/market/FilterChips";
+import { HoverTooltip } from "../components/market/ItemHoverTooltip";
+import { BuyResellTooltipCard, CraftTooltipCard, DisenchantTooltipCard } from "../components/market/ItemTooltipCard";
+import { SellWindow } from "../components/market/TimingCell";
+import { TopScrollbar } from "../components/market/TopScrollbar";
+import { useTablePrefs } from "../components/market/useTablePrefs";
 import { Link, useRouter } from "../lib/router";
 import "../styles/market.css";
 
@@ -26,11 +40,9 @@ const TAB_LABELS: Record<DealsTab, string> = { buy_resell: "Buy & Resell", disen
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-const qualityClass = (quality: string | null): string => `mkt-q-${quality ? quality.toUpperCase() : "UNKNOWN"}`;
-function pct(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  if (rounded === 0) return "0%";
-  return `${rounded > 0 ? "+" : ""}${Number(rounded.toFixed(1))}%`;
+/** The demand pill, as on Market. */
+function Demand({ value }: { value: BuyResellDeal["demand_conf"] }) {
+  return <span className={`mkt-dem mkt-dem-${value}`}>{value}</span>;
 }
 
 export function Deals() {
@@ -82,6 +94,9 @@ interface DealsBoardProps {
   now?: number;
 }
 
+type Sorts = Partial<Record<DealsTab, SortState>>;
+type Filters = Partial<Record<DealsTab, FilterState>>;
+
 /** Tabs plus the active board, or the loading / not-yet-published / error state. Pure: no fetching. */
 export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.now() }: DealsBoardProps) {
   // The 24 possible windows on the viewer's clock; the zone does not change while the page is open.
@@ -89,8 +104,21 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
     const ref = new Date();
     return { windowLabels: Array.from({ length: 24 }, (_, hour) => localWindow(hour, ref).label), zone: timeZoneLabel(ref) };
   }, []);
+  // Sorting and filtering are per tab and live only on this page (the tab alone is in the URL).
+  const [sorts, setSorts] = useState<Sorts>({});
+  const [filters, setFilters] = useState<Filters>({});
   const counts = load.status === "ready" ? load.payload.counts : null;
   const payload = load.status === "ready" ? load.payload : null;
+  const sort = sorts[tab] ?? null;
+  const activeFilters = filters[tab] ?? {};
+  const board = {
+    sort,
+    onSort: (next: SortState) => setSorts((prev) => ({ ...prev, [tab]: next })),
+    filters: activeFilters,
+    onFilter: (key: string, value: FilterValue | undefined) =>
+      setFilters((prev) => ({ ...prev, [tab]: value === undefined ? withoutFilter(prev[tab] ?? {}, key) : { ...prev[tab], [key]: value } })),
+    onClearFilters: () => setFilters((prev) => ({ ...prev, [tab]: {} })),
+  };
 
   return (
     <>
@@ -146,188 +174,240 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
 
       {payload && tab === "buy_resell" && payload.buy_resell.length > 0 && (
         <section className="mkt-table-card" aria-label="Buy & Resell deals">
-          <div className="mkt-table-wrap">
-            <table className="mkt-table mkt-deals-table">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th className="mkt-num">Buy At</th>
-                  <th className="mkt-num">Ref</th>
-                  <th className="mkt-num">Discount</th>
-                  <th className="mkt-num">Net Profit</th>
-                  <th className="mkt-num">Margin</th>
-                  <th className="mkt-num">Demand</th>
-                  <th className="mkt-num">Supply / Sold per day</th>
-                  <th className="mkt-num">Best Sell</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payload.buy_resell.map((deal) => (
-                  <tr key={deal.item_id}>
-                    <td>
-                      <div className="mkt-item-cell">
-                        <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
-                        <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {itemDisplayName(deal)}
-                        </Link>
-                      </div>
-                    </td>
-                    <td className="mkt-num"><Money copper={deal.buy_price} /></td>
-                    <td className="mkt-num">
-                      <span className="mkt-deals-ref">
-                        <Money copper={deal.ref_price} />
-                        <span className={`mkt-badge ${deal.ref_kind === "vendor_floor" ? "mkt-deals-vendor" : "mkt-deals-med"}`}>
-                          {deal.ref_kind === "vendor_floor" ? "Vendor Floor" : "7d med"}
-                        </span>
-                      </span>
-                    </td>
-                    <td className="mkt-num mkt-delta mkt-delta-good">{formatCompactDeltaPct(-deal.discount_pct)}</td>
-                    <td className="mkt-num mkt-deals-profit"><Money copper={deal.net_profit} /></td>
-                    <td className="mkt-num">{pct(deal.margin_pct)}</td>
-                    <td className="mkt-num">
-                      <span className={`mkt-dem mkt-dem-${deal.demand_conf}`}>{deal.demand_conf}</span>
-                    </td>
-                    <td className="mkt-num muted">
-                      {deal.supply.toLocaleString()} / {formatRate(deal.sold_low_day)}
-                    </td>
-                    <td className="mkt-num">
-                      <SellWindow hour={deal.best_sell_hour} windowLabels={windowLabels}>
-                        {deal.best_sell_pct !== null ? formatCompactDeltaPct(deal.best_sell_pct) : ""}
-                      </SellWindow>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DealsTable
+            tableId="deals:buy_resell"
+            rows={payload.buy_resell}
+            columns={BUY_RESELL_COLUMNS}
+            rowKey={(deal) => String(deal.item_id)}
+            {...board}
+            cells={{
+              item: (deal) => (
+                <HoverTooltip className="mkt-item-cell" content={<BuyResellTooltipCard deal={deal} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
+                  <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
+                  <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
+                    {itemDisplayName(deal)}
+                  </Link>
+                </HoverTooltip>
+              ),
+              buy_price: (deal) => <Money copper={deal.buy_price} />,
+              ref_price: (deal) => (
+                <span className="mkt-deals-ref">
+                  <Money copper={deal.ref_price} />
+                  <span className={`mkt-badge ${deal.ref_kind === "vendor_floor" ? "mkt-deals-vendor" : "mkt-deals-med"}`}>
+                    {deal.ref_kind === "vendor_floor" ? "Vendor Floor" : "7d med"}
+                  </span>
+                </span>
+              ),
+              discount_pct: (deal) => <span className="mkt-delta mkt-delta-good">{formatCompactDeltaPct(-deal.discount_pct)}</span>,
+              net_profit: (deal) => (
+                <span className="mkt-deals-profit">
+                  <Money copper={deal.net_profit} />
+                </span>
+              ),
+              margin_pct: (deal) => formatDealPct(deal.margin_pct),
+              demand_conf: (deal) => <Demand value={deal.demand_conf} />,
+              supply: (deal) => deal.supply.toLocaleString(),
+              sold_low_day: (deal) => formatRate(deal.sold_low_day),
+              best_sell_hour: (deal) => (
+                <SellWindow hour={deal.best_sell_hour} windowLabels={windowLabels}>
+                  {deal.best_sell_pct !== null ? formatCompactDeltaPct(deal.best_sell_pct) : ""}
+                </SellWindow>
+              ),
+            }}
+          />
         </section>
       )}
 
       {payload && tab === "disenchant" && payload.disenchant.length > 0 && (
         <section className="mkt-table-card" aria-label="Disenchant flips">
-          <div className="mkt-table-wrap">
-            <table className="mkt-table mkt-deals-table">
-              <thead>
-                <tr>
-                  <th>Item</th>
-                  <th className="mkt-num">Buy At</th>
-                  <th className="mkt-num">DE Value</th>
-                  <th className="mkt-num">Net Profit</th>
-                  <th className="mkt-num">Margin</th>
-                  <th>Materials (chance × avg qty × unit)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payload.disenchant.map((deal: DisenchantDeal) => (
-                  <tr key={deal.item_id}>
-                    <td>
-                      <div className="mkt-item-cell">
-                        <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
-                        <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {itemDisplayName(deal)}
-                        </Link>
-                        <span className="mkt-badge mkt-meta-badge num">ilvl {deal.item_level}</span>
-                      </div>
-                    </td>
-                    <td className="mkt-num"><Money copper={deal.buy_price} /></td>
-                    <td className="mkt-num"><Money copper={deal.de_value} /></td>
-                    <td className="mkt-num mkt-deals-profit"><Money copper={deal.net_profit} /></td>
-                    <td className="mkt-num">{pct(deal.margin_pct)}</td>
-                    <td>
-                      <details className="mkt-deals-mats">
-                        <summary className="num">{deal.mats.length} material{deal.mats.length === 1 ? "" : "s"}</summary>
-                        <ul className="mkt-deals-mat-list num">
-                          {deal.mats.map((mat) => (
-                            <li key={mat.item_id}>
-                              <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
-                              <span className="muted">
-                                {Math.round(mat.chance * 100)}% × {Number(mat.avg_qty.toFixed(2))} × <Money copper={mat.unit_price} />
-                              </span>
-                              <span>
-                                = <Money copper={mat.expected_value} />
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DealsTable
+            tableId="deals:disenchant"
+            rows={payload.disenchant}
+            columns={DISENCHANT_COLUMNS}
+            rowKey={(deal) => String(deal.item_id)}
+            {...board}
+            cells={{
+              item: (deal) => (
+                <HoverTooltip className="mkt-item-cell" content={<DisenchantTooltipCard deal={deal} iconBaseUrl={iconBaseUrl} />}>
+                  <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
+                  <Link to={`/item/${deal.item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
+                    {itemDisplayName(deal)}
+                  </Link>
+                </HoverTooltip>
+              ),
+              item_level: (deal) => deal.item_level,
+              buy_price: (deal) => <Money copper={deal.buy_price} />,
+              de_value: (deal) => <Money copper={deal.de_value} />,
+              net_profit: (deal) => (
+                <span className="mkt-deals-profit">
+                  <Money copper={deal.net_profit} />
+                </span>
+              ),
+              margin_pct: (deal) => formatDealPct(deal.margin_pct),
+              demand_conf: (deal) => <Demand value={deal.demand_conf} />,
+              supply: (deal) => deal.supply.toLocaleString(),
+              mats: (deal) => (
+                <details className="mkt-deals-mats">
+                  <summary className="num">{deal.mats.length} material{deal.mats.length === 1 ? "" : "s"}</summary>
+                  <ul className="mkt-deals-mat-list num">
+                    {deal.mats.map((mat) => (
+                      <li key={mat.item_id}>
+                        <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
+                        <span className="muted">
+                          {Math.round(mat.chance * 100)}% × {Number(mat.avg_qty.toFixed(2))} × <Money copper={mat.unit_price} />
+                        </span>
+                        <span>
+                          = <Money copper={mat.expected_value} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ),
+            }}
+          />
         </section>
       )}
 
       {payload && tab === "crafts" && payload.crafts.length > 0 && (
         <section className="mkt-table-card" aria-label="Known crafts">
-          <div className="mkt-table-wrap">
-            <table className="mkt-table mkt-deals-table">
-              <thead>
-                <tr>
-                  <th>Craft</th>
-                  <th className="mkt-num">Mat Cost</th>
-                  <th className="mkt-num">Sale Price</th>
-                  <th className="mkt-num">Net Profit</th>
-                  <th className="mkt-num">Margin</th>
-                  <th className="mkt-num">Demand / DoS</th>
-                  <th className="mkt-num">Best Sell</th>
-                  <th>Reagents (qty × unit)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payload.crafts.map((deal: CraftDeal) => (
-                  <tr key={`${deal.recipe_id}:${deal.output_item_id}`}>
-                    <td>
-                      <div className="mkt-item-cell">
-                        <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
-                        <Link to={`/item/${deal.output_item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
-                          {itemDisplayName({ item_id: deal.output_item_id, name: deal.name })}
-                        </Link>
-                        {deal.profession && <span className="mkt-badge mkt-kind-ITM">{deal.profession}</span>}
-                      </div>
-                    </td>
-                    <td className="mkt-num"><Money copper={deal.mat_cost} /></td>
-                    <td className="mkt-num"><Money copper={deal.sale_price} /></td>
-                    <td className="mkt-num mkt-deals-profit"><Money copper={deal.net_profit} /></td>
-                    <td className="mkt-num">{pct(deal.margin_pct)}</td>
-                    <td className="mkt-num">
-                      <span className={`mkt-dem mkt-dem-${deal.demand_conf}`}>{deal.demand_conf}</span>
-                      <span className="muted"> / {deal.dos !== null ? `${deal.dos.toFixed(1)}d` : "—"}</span>
-                    </td>
-                    <td className="mkt-num">
-                      <SellWindow hour={deal.best_sell_hour} windowLabels={windowLabels} />
-                    </td>
-                    <td>
-                      <details className="mkt-deals-mats">
-                        <summary className="num">{deal.mats.length} reagent{deal.mats.length === 1 ? "" : "s"}</summary>
-                        <ul className="mkt-deals-mat-list num">
-                          {deal.mats.map((mat) => (
-                            <li key={mat.item_id}>
-                              <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
-                              <span className="muted">
-                                {mat.qty} × <Money copper={mat.unit_price} />
-                              </span>
-                              <span>
-                                = <Money copper={mat.qty * mat.unit_price} />
-                              </span>
-                              {mat.source === "subcraft" && (
-                                <span className="mkt-badge mkt-deals-subcraft" title="Cheaper to craft from the recipe pool than to buy on the AH">
-                                  (subcraft)
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DealsTable
+            tableId="deals:crafts"
+            rows={payload.crafts}
+            columns={craftsColumns(payload.crafts)}
+            rowKey={(deal) => `${deal.recipe_id}:${deal.output_item_id}`}
+            {...board}
+            cells={{
+              name: (deal) => (
+                <HoverTooltip className="mkt-item-cell" content={<CraftTooltipCard deal={deal} windowLabels={windowLabels} iconBaseUrl={iconBaseUrl} />}>
+                  <ItemIcon icon={deal.icon} quality={deal.quality} iconBaseUrl={iconBaseUrl} />
+                  <Link to={`/item/${deal.output_item_id}`} className={`mkt-item-link ${qualityClass(deal.quality)}`}>
+                    {itemDisplayName({ item_id: deal.output_item_id, name: deal.name })}
+                  </Link>
+                </HoverTooltip>
+              ),
+              profession: (deal) => <span className="mkt-badge mkt-kind-ITM">{deal.profession}</span>,
+              mat_cost: (deal) => <Money copper={deal.mat_cost} />,
+              sale_price: (deal) => <Money copper={deal.sale_price} />,
+              net_profit: (deal) => (
+                <span className="mkt-deals-profit">
+                  <Money copper={deal.net_profit} />
+                </span>
+              ),
+              margin_pct: (deal) => formatDealPct(deal.margin_pct),
+              demand_conf: (deal) => <Demand value={deal.demand_conf} />,
+              sold_low_day: (deal) => formatRate(deal.sold_low_day),
+              dos: (deal) => (deal.dos !== null ? `${deal.dos.toFixed(1)}d` : "—"),
+              best_sell_hour: (deal) => <SellWindow hour={deal.best_sell_hour} windowLabels={windowLabels} />,
+              mats: (deal) => (
+                <details className="mkt-deals-mats">
+                  <summary className="num">{deal.mats.length} reagent{deal.mats.length === 1 ? "" : "s"}</summary>
+                  <ul className="mkt-deals-mat-list num">
+                    {deal.mats.map((mat) => (
+                      <li key={mat.item_id}>
+                        <Link to={`/item/${mat.item_id}`}>{itemDisplayName(mat)}</Link>
+                        <span className="muted">
+                          {mat.qty} × <Money copper={mat.unit_price} />
+                        </span>
+                        <span>
+                          = <Money copper={mat.qty * mat.unit_price} />
+                        </span>
+                        {mat.source === "subcraft" && (
+                          <span className="mkt-badge mkt-deals-subcraft" title="Cheaper to craft from the recipe pool than to buy on the AH">
+                            (subcraft)
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ),
+            }}
+          />
         </section>
       )}
+    </>
+  );
+}
+
+interface DealsTableProps<T, K extends string> {
+  /** The preferences key: hidden columns and custom widths persist per board. */
+  tableId: string;
+  /** The board's rows; the table applies the column filters and the sort. */
+  rows: readonly T[];
+  columns: readonly Column<T, K>[];
+  rowKey: (row: T) => string;
+  sort: SortState | null;
+  onSort: (next: SortState) => void;
+  filters: FilterState;
+  onFilter: (key: string, value: FilterValue | undefined) => void;
+  onClearFilters: () => void;
+  /** One cell renderer per column key. */
+  cells: Record<K, (row: T) => ReactNode>;
+}
+
+/** One board: the chips, the Columns picker, a synced scrollbar, then a table whose every header sorts, filters, and resizes. */
+function DealsTable<T, K extends string>({ tableId, rows, columns, rowKey, sort, onSort, filters, onFilter, onClearFilters, cells }: DealsTableProps<T, K>) {
+  const shown = sortRows(filterRows(rows, columns, filters, { nowUtcHour: new Date().getUTCHours() }), columns, sort);
+  const { prefs, toggle, resize, reset } = useTablePrefs(tableId);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // A hidden column still filters (its chip stays); only its header and cells are left out.
+  const visible = columns.filter((column) => column.primary || !prefs.hidden.includes(column.key));
+  return (
+    <>
+      <div className="mkt-table-toolbar">
+        <FilterChips chips={activeChips(columns, filters)} onRemove={(key) => onFilter(key, undefined)} onClearAll={onClearFilters} />
+        <ColumnsPicker columns={columns} prefs={prefs} onToggle={toggle} onReset={reset} />
+      </div>
+      <TopScrollbar targetRef={wrapRef} />
+      <div className="mkt-table-wrap" ref={wrapRef}>
+        <table className="mkt-table mkt-deals-table">
+          <thead>
+            <tr>
+              {visible.map((column) => (
+                <ColumnHeader
+                  key={column.key}
+                  column={column}
+                  width={colWidth(prefs, column.key, column.primary)}
+                  onResize={resize}
+                  sort={{
+                    dir: sort?.key === column.key ? sort.dir : null,
+                    onToggle: () =>
+                      onSort(
+                        sort?.key === column.key
+                          ? { key: column.key, dir: sort.dir === "asc" ? "desc" : "asc" }
+                          : { key: column.key, dir: column.sort?.desc ? "desc" : "asc" },
+                      ),
+                  }}
+                  values={filters}
+                  onChange={onFilter}
+                />
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={visible.length} className="muted mkt-deals-nomatch">
+                  None of the {rows.length.toLocaleString()} deals match your filters.
+                </td>
+              </tr>
+            )}
+            {shown.map((row) => (
+              <tr key={rowKey(row)}>
+                {visible.map((column) => {
+                  const width = colWidth(prefs, column.key, column.primary);
+                  return (
+                    <td key={column.key} className={[column.numeric ? "mkt-num" : undefined, width !== null ? "mkt-col-resized" : undefined].filter(Boolean).join(" ") || undefined}>
+                      {width !== null ? <div className="mkt-col-box" style={{ width }}>{cells[column.key](row)}</div> : cells[column.key](row)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
@@ -341,16 +421,4 @@ function emptyCopy(tab: DealsTab, counts: DealsPayload["counts"]): string {
     case "crafts":
       return `No profitable crafts right now — ${counts.recipes.toLocaleString()} recipe${counts.recipes === 1 ? "" : "s"} evaluated against the current AH prices; a craft needs at least 10g net after reagents (and the deposit on gear).`;
   }
-}
-
-/** The collector's best 3-hour sell window on the viewer's clock, with its premium when known; `—` without one. */
-function SellWindow({ hour, windowLabels, children }: { hour: number | null; windowLabels: readonly string[]; children?: ReactNode }) {
-  const label = hour !== null && Number.isInteger(hour) ? windowLabels[hour] : undefined;
-  if (label === undefined) return <span className="muted">—</span>;
-  return (
-    <span className="mkt-timing mkt-timing-sell" title={`${label} local time (UTC start ${hour}:00)`}>
-      <span className="num">{label}</span>
-      {children && <span className="mkt-timing-pct num">{children}</span>}
-    </span>
-  );
 }
