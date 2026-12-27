@@ -327,6 +327,7 @@ function Deposit({ deposit }: { deposit: number }) {
 
 /** The full reagent cost breakdown of a `/crafts` row: recipe facts, the money line by line, every reagent with its source, liquidity. */
 export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; windowLabels: readonly string[]; skill?: number | null }) {
+  const solved = row.matCost !== UNKNOWN;
   const cut = ahCut(row);
   const net = netProfit(row);
   const margin = marginPct(row);
@@ -371,7 +372,7 @@ export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; wi
       </TipSection>
       <TipSection title="Economics">
         <TipRow label="Mat Cost">
-          {row.matCost === UNKNOWN ? "—" : <Money copper={row.matCost} />}
+          {solved ? <Money copper={row.matCost} /> : "—"}
         </TipRow>
         <TipRow label="Sale">
           {row.salePrice > 0 ? (
@@ -379,20 +380,28 @@ export function CraftBreakdown({ row, windowLabels, skill }: { row: CraftRow; wi
               <Money copper={row.salePrice} />
               {row.outputQty > 1 && <span className="muted"> × {row.outputQty}</span>}
             </>
-          ) : (
+          ) : solved ? (
             <span title="No AH listing or 7-day median for the output: nothing to sell at">— no AH price</span>
+          ) : (
+            "—"
           )}
         </TipRow>
         <TipRow label="AH Cut (5%)">{cut === UNKNOWN ? "—" : <Money copper={cut} />}</TipRow>
         <TipRow label="Deposit">
-          <Deposit deposit={row.deposit} />
+          {net === null && row.deposit === UNKNOWN ? "—" : <Deposit deposit={row.deposit} />}
         </TipRow>
         <TipRow label="Net Profit" tone={net !== null && net > 0 ? "mkt-deals-profit" : net !== null && net < 0 ? "mkt-craft-loss" : undefined}>
           {net === null ? "—" : <Money copper={net} />}
         </TipRow>
         <TipRow label="Margin">{margin === null ? "—" : formatDealPct(margin)}</TipRow>
         <TipRow label="Depth Cap">
-          {cap === null ? <span title="No reagent is bought off the AH, so supply caps nothing">—</span> : <>{cap.toLocaleString()} craft{cap === 1 ? "" : "s"}</>}
+          {cap !== null ? (
+            <>{cap.toLocaleString()} craft{cap === 1 ? "" : "s"}</>
+          ) : solved ? (
+            <span title="No reagent is bought off the AH, so supply caps nothing">—</span>
+          ) : (
+            "—"
+          )}
         </TipRow>
       </TipSection>
       <TipSection title="Reagents">

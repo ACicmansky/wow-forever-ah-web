@@ -248,6 +248,17 @@ test("a break-even, an unverified custom item with an unknown deposit, and a BoP
   expect(enchant.querySelector("span.mkt-item-link")!.textContent).toBe("Item #0");
   expect(ui.container.textContent).toContain("Showing 13 of 13 crafts");
   expect(ui.container.textContent).not.toContain("hidden by the demand");
+  const jerkyToggle = jerky.querySelector<HTMLButtonElement>(".mkt-craft-expand")!;
+  await ui.click(jerkyToggle);
+  const jerkyDetail = ui.$(`#${jerkyToggle.getAttribute("aria-controls")!}`)!;
+  expect([...jerkyDetail.querySelectorAll(".mkt-tip-section")[1]!.querySelectorAll(".mkt-tip-v")].map((v) => v.textContent)).toEqual(Array(7).fill("—"));
+  expect(jerkyDetail.querySelector(".mkt-craft-deposit-unknown")).toBeNull();
+  expect(jerkyDetail.textContent).not.toContain("no AH price");
+  expect(jerkyDetail.querySelector('[title*="No reagent is bought off the AH"]')).toBeNull();
+  const customToggle = custom.querySelector<HTMLButtonElement>(".mkt-craft-expand")!;
+  await ui.click(customToggle);
+  const customDetail = ui.$(`#${customToggle.getAttribute("aria-controls")!}`)!;
+  expect(customDetail.querySelector(".mkt-craft-deposit-unknown")!.textContent).toBe("unknown — not deducted");
   await ui.unmount();
 });
 
@@ -326,29 +337,39 @@ test("Min profit is WoW money: `20g` narrows to the big crafts, reopens as `20g 
 test("Clear all clears the active search chip alongside column chips; rapid search edits do not revert", async () => {
   const ui = await renderBoard("?prof=Leatherworking");
   const search = ui.$<HTMLInputElement>('input[name="q"]')!;
-  await act(async () => {
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setValue.call(search, "d");
-    search.dispatchEvent(new window.Event("input", { bubbles: true }));
-    setValue.call(search, "de");
-    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  const origReplace = window.history.replaceState.bind(window.history);
+  let injected = false;
+  const replaceSpy = vi.spyOn(window.history, "replaceState").mockImplementation((data, unused, url) => {
+    origReplace(data, unused, url);
+    if (!injected && String(url) === "?q=d&prof=Leatherworking") {
+      injected = true;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "de");
+      search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    }
   });
-  await settle();
-  expect(search.value).toBe("de");
-  expect(ui.url()).toBe("/crafts?q=de&prof=Leatherworking");
-  expect(ui.chips()).toEqual(["Craft:de×", "Profession:Leatherworking×"]);
-  await ui.click(ui.$(".mkt-chip-clear")!);
-  expect(search.value).toBe("");
-  expect(ui.chips()).toEqual([]);
-  expect(ui.url()).toBe("/crafts");
-  await ui.unmount();
+  try {
+    await ui.type(search, "d");
+    expect(injected).toBe(true);
+    expect(search.value).toBe("de");
+    expect(ui.url()).toBe("/crafts?q=de&prof=Leatherworking");
+    expect(ui.chips()).toEqual(["Craft:de×", "Profession:Leatherworking×"]);
+    await ui.click(ui.$(".mkt-chip-clear")!);
+    expect(search.value).toBe("");
+    expect(ui.chips()).toEqual([]);
+    expect(ui.url()).toBe("/crafts");
+  } finally {
+    replaceSpy.mockRestore();
+    await ui.unmount();
+  }
 });
 
 test("skill popover rejects negative bounds; unknown bands on a learnable skill-0 recipe, non-item reagents, and real -1c / -0.1% losses render honestly", async () => {
   const recipe: CraftsPayload["recipes"][number] = [99999, 15063, 1, 6, 0, -1, -1, -1, 0, 3, 58, [[0, 1]], -1, -1, -1, 1];
   const ev: CraftsPayload["eval"][number] = [99999, 2, 2, 0, -1, -1, 2, 10, 10, 19, 50, 10, [[0, 2, 0]]];
   const bandedZero: CraftsPayload["recipes"][number] = [99998, 15060, 1, 6, 0, 25, 50, 75, 0, 2, 56, [[8170, 1]], -1, 2, -1, 1];
-  const customPayload: CraftsPayload = { ...PAYLOAD, recipes: [recipe, bandedZero], eval: [ev, PAYLOAD.eval[9]!] };
+  const solvedNoSale: CraftsPayload["recipes"][number] = [99997, 15407, 1, 6, 250, 275, 300, 325, 4, 1, 50, [[14341, 1]], -1, 8, -1, 1];
+  const solvedNoSaleEval: CraftsPayload["eval"][number] = [99997, 5000, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, [[0, 5000, 1]]];
+  const customPayload: CraftsPayload = { ...PAYLOAD, recipes: [recipe, bandedZero, solvedNoSale], eval: [ev, PAYLOAD.eval[9]!, solvedNoSaleEval] };
   const ui = await renderBoard("?demand=all&profit=0&skill_max=300", customPayload);
   const row = ui.row("Devilsaur Gauntlets");
   const cells = [...row.querySelectorAll("td")];
@@ -367,6 +388,11 @@ test("skill popover rejects negative bounds; unknown bands on a learnable skill-
   expect(detail.textContent).toContain("-0.1%");
   await ui.click(ui.row("Living Leggings").querySelector(".mkt-craft-expand")!);
   expect(ui.$("#craft-detail-1")!.querySelector(".mkt-skill-bands")!.textContent).toBe("Req 0 · Yellow 25 · Green 50 · Gray 75 · gray at 300");
+  await ui.click(ui.row("Cured Rugged Hide").querySelector(".mkt-craft-expand")!);
+  const noSaleDetail = ui.$("#craft-detail-2")!;
+  expect(noSaleDetail.textContent).toContain("— no AH price");
+  expect(noSaleDetail.querySelector(".mkt-craft-deposit-unknown")).toBeNull();
+  expect(noSaleDetail.querySelector('[title="No reagent is bought off the AH, so supply caps nothing"]')).not.toBeNull();
   await ui.click(ui.$('button[aria-label="Filter Skill"]')!);
   const [minSkill] = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")];
   await ui.type(minSkill!, "-5");
