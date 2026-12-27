@@ -87,7 +87,7 @@ export const DEFAULT_SORT_DIR: Record<CatalogSortKey, SortDir> = {
   abs_delta_pct: "desc",
 };
 
-/** One-click preset views: each gates the list to real demand and brings its own ranking. */
+/** One-click preset views: each applies its own gate (demand, vendor profit, or live sell window) and ranking. */
 export type CatalogPreset = "top-drops" | "instant-buys" | "sell-window" | "high-demand";
 
 export interface CatalogPresetDef {

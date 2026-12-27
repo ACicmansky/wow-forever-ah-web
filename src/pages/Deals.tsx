@@ -147,7 +147,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "buy_resell" && payload.buy_resell.length > 0 && (
         <section className="mkt-table-card" aria-label="Buy & Resell deals">
           <div className="mkt-table-wrap">
-            <table className="mkt-table">
+            <table className="mkt-table mkt-deals-table">
               <thead>
                 <tr>
                   <th>Item</th>
@@ -206,7 +206,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "disenchant" && payload.disenchant.length > 0 && (
         <section className="mkt-table-card" aria-label="Disenchant flips">
           <div className="mkt-table-wrap">
-            <table className="mkt-table">
+            <table className="mkt-table mkt-deals-table">
               <thead>
                 <tr>
                   <th>Item</th>
@@ -262,7 +262,7 @@ export function DealsBoard({ load, tab, iconBaseUrl, onTab, onRetry, now = Date.
       {payload && tab === "crafts" && payload.crafts.length > 0 && (
         <section className="mkt-table-card" aria-label="Known crafts">
           <div className="mkt-table-wrap">
-            <table className="mkt-table">
+            <table className="mkt-table mkt-deals-table">
               <thead>
                 <tr>
                   <th>Craft</th>

@@ -3,8 +3,8 @@
  * (`ForeverAHTooltip.lua`): INSTANT BUY when the going price is strictly below the vendor sell price
  * (`price < sellPrice` — buying and vendoring pays more than the listing), otherwise the going price
  * against the 7-day median: ≤ −15 % GREAT BUY, ≤ −8 % GOOD BUY, < +8 % FAIR, ≤ +20 % HIGH, above that
- * OVERPRICED. No price or no 7-day baseline → no verdict. Percentages are whole numbers rounded like
- * the addon's `FormatPct`.
+ * OVERPRICED. No price, or no 7-day baseline when not an INSTANT BUY → no verdict. Percentages are whole numbers
+ * rounded like the addon's `FormatPct`.
  */
 import { formatMoney } from "./money";
 import type { CatalogItem } from "../types/ah";

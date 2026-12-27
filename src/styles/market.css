@@ -1211,6 +1211,17 @@
   text-align: center;
 }
 
+.mkt-deals-table th {
+  padding: 0.55rem 0.6rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mkt-deals-table tbody tr {
+  cursor: default;
+}
+
 .mkt-deals-profit {
   color: var(--green);
   font-weight: 600;
@@ -1279,6 +1290,7 @@
     margin-left: 0;
   }
 
+  .mkt-deals-table th,
   .mkt-table td,
   .mkt-sort-btn {
     padding-left: 0.45rem;

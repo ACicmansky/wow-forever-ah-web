@@ -14,8 +14,8 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
   gzipped Lua `tooltip_lua` key published by the collector.
   Catalog rows end with optional trailing columns — the four timing columns `best_buy_hour`, `best_buy_pct`,
   `best_sell_hour`, `best_sell_pct` (see [Best Time to Buy & Sell](#best-time-to-buy--sell)), then `median_24h` and
-  `icon` — and the envelope carries `icon_base_url`; rows without them render no timing, no 24-hour median, and a
-  placeholder instead of an icon.
+  `icon` — and the envelope carries `icon_base_url`; older snapshots without them resolve to `null` (Item Detail still
+  computes timing and the 24-hour median from the item's hourly bars, and missing icons render a placeholder).
   `config:alerts` is the one writable key: the `/alerts` editor saves it via `POST /api/admin/config`
   (strict validation → 400, > 64 KiB → 413, stale `expected_version` → 409 conflict).
 
@@ -81,7 +81,7 @@ Every item carries a plain-English verdict using the in-game addon's `VerdictFor
 | **HIGH** | ≤ +20 % |
 | **OVERPRICED** | > +20 % |
 
-No live listing, or no 7-day baseline and no vendor value, means no verdict. **Market** shows the verdict as a
+No live listing, or no 7-day baseline (unless priced below vendor `sell_price`), means no verdict. **Market** shows the verdict as a
 compact badge in a sortable **Verdict** column (best first; the tooltip is the full sentence). **Item Detail** shows
 a banner — e.g. *Great buy — 18% below the 7d median (24h median 21s 40c).* — and a **24h Median** KPI: the
 catalog's `median_24h` when it has one, otherwise the same exact median computed from the item's own hourly bars
@@ -114,8 +114,8 @@ narrowing the search or toggling **Starred** keeps it.
 The `☆` on every Market row and on Item Detail stars an item **in this browser only**: a JSON array of item IDs
 under `faht_web_starred_v1` in `localStorage` (`src/lib/starred.ts`) — no login, no backend, distinct from the
 signed-in Alerts watchlist. The **★ Starred** chip on Market (synced to `?starred=1`) narrows the list to those
-items and shows how many are starred; private browsing, a full quota, or corrupt storage degrade to "nothing
-starred" instead of throwing.
+items and shows how many are starred; corrupt storage reads as empty, and unavailable or write-refusing storage
+(private browsing, a full quota) falls back to session memory instead of throwing.
 
 ## Deals board
 
@@ -132,9 +132,9 @@ URL (`?tab=`; `/crafts` is a short link to the Known Crafts tab):
 Until the first export writes the `deals` key the page shows a notice ("Deals snapshot not yet published —
 refreshes on the next hourly collector run"); a board with no opportunities above the collector's thresholds
 says so, including how many recipes were evaluated for Crafts. Icons come from Blizzard's render CDN only:
-`resolveIconUrl` expands the catalog's `icon` stem under the envelope's `icon_base_url` (Blizzard's standard
-`forever-eu` prefix when the catalog is not loaded), passes a full `render.worldofwarcraft.com` URL through, and
-refuses everything else — Wowhead or any third-party host is never rendered. A missing or failed icon becomes a
+`resolveIconUrl` expands the catalog's `icon` stem under the envelope's `icon_base_url` (`ItemIcon` falls back to
+Blizzard's standard `forever-eu` prefix when the catalog is not loaded), passes a full `render.worldofwarcraft.com`
+URL through, and refuses everything else — Wowhead or any third-party host is never rendered. A missing or failed icon becomes a
 same-size quality-tinted placeholder, so there is never a broken image or a layout shift.
 
 ## Best Time to Buy & Sell
@@ -243,9 +243,9 @@ src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops calls
 src/lib/market.ts                cached catalog/shard/deals fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
-src/lib/verdict.ts               ForeverAHTooltip price verdicts (INSTANT BUY … OVERPRICED) + the plain-English banner line
+src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
 src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals
-src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe)
+src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
 src/lib/icons.ts                 resolveIconUrl: Blizzard render CDN only (stems under icon_base_url), never Wowhead
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
 src/lib/router.tsx               minimal History-API router + safeNextPath/loginPath
