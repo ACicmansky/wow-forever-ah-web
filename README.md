@@ -214,7 +214,7 @@ lazy, non-blocking **Craftable** callout (labelled **Reagent** when no recipe cr
 net, margin, demand and depth cap, and links to `/crafts?item=<id>`. It never waits on the page and is silent when
 there is no snapshot yet (404) or nothing matches.
 
-**Exports and the planner.** The toolbar's **Download CSV (N)** writes every filtered and sorted row — not just the page — under `CRAFT_CSV_HEADER` (ids, bands, sources, binding, money in whole copper, the reagents with their source tags). An expanded row carries its own **Shopping list** bar: **Copy list** (one line per reagent, `qty × name — source`), **Copy Auctionator searches** (one exact-name search per AH reagent, the import shape Auctionator reads), and **Download (CSV)** (the reagent table). **Plan leveling →** opens the [Leveling planner](#leveling-planner) for the picked profession.
+**Exports and the planner.** The toolbar's **Download CSV (N)** writes every filtered and sorted row under `CRAFT_CSV_HEADER` (ids, bands, sources, binding, money in whole copper, the reagents with their source tags). An expanded row carries its own **Shopping list** bar: **Copy list** (one line per reagent, `qty × name — source`), **Copy Auctionator searches** (one exact-name search per AH reagent, the import shape Auctionator reads), and **Download (CSV)** (the reagent table). **Plan leveling →** opens the [Leveling planner](#leveling-planner) for the picked profession.
 
 ## Leveling planner
 
@@ -229,7 +229,7 @@ there is no snapshot yet (404) or nothing matches.
 | Key | Meaning |
 | --- | --- |
 | `prof` | profession (the payload's first one when omitted) |
-| `from`, `to` | skill range, default `1`–`300` (whole points; the plan runs from the lower to the higher) |
+| `from`, `to` | skill range, default `1`–`300` (whole points in `1`–`999`; the plan runs from the lower to the higher) |
 | `mode` | `net` (default) \| `mat_cost` |
 | `src` | the pattern sources allowed, comma-separated (all when omitted): `vendor`, `drop`, `quest`, `trainer`, `favor`, `craft`, `fish` |
 | `spec` | a specialization the crafter holds; recipes needing another one are left out |
@@ -237,7 +237,7 @@ there is no snapshot yet (404) or nothing matches.
 | `cd` | `1` includes transmutations (left out by default: a plan needing twenty is twenty days) |
 | `skip` | recipe indexes planned around with the row's **×** button |
 
-**Reading the plan.** Each step: the skill points it gains, the craft (linked to Item Detail), the colours it passes through, the skill-up odds, the expected crafts, mat cost → resale → net per step, the pattern source and specialization badges, and the **×** to plan around it. The summary line totals the crafts, mats, resale, and net, and carries the exports: **Download plan (CSV)**, **Copy shopping list**, **Copy Auctionator searches**, **Download shopping list (CSV)**. Below, the **shopping list** aggregates every step's reagents per item into *Buy on the Auction House*, *Vendor*, and *Craft yourself (cheaper than buying)* lines — need rounded up from the expected quantity, unit price, cost — followed by the patterns to pick up (not from a trainer) and a selectable plain-text version. Every export goes through `src/lib/export.ts`: RFC 4180 (quoted fields, doubled quotes, CRLF, a UTF-8 BOM so Excel reads `×` and `→`), and a text cell starting with `=`, `+`, `-`, or `@` is prefixed with `'` so a hostile item name cannot run as a formula — numbers are left alone. The Market board's **Download CSV (N)** writes its filtered and sorted rows the same way (`MARKET_CSV_HEADER`: every column plus ids, verdict, whole-copper prices, UTC hours).
+**Reading the plan.** Each step: the skill points it gains, the craft (linked to Item Detail), the colours it passes through, the skill-up odds, the expected crafts, mat cost → resale → net per step, the pattern source and specialization badges, and the **×** to plan around it. The summary line totals the crafts, mats, resale, deposit (when applicable), and net, and carries the exports: **Download plan (CSV)**, **Copy shopping list**, **Copy Auctionator searches**, **Download shopping list (CSV)**. Below, the **shopping list** aggregates every step's reagents per item into *Buy on the Auction House*, *Vendor*, and *Craft yourself (cheaper than buying)* lines — need rounded up from the expected quantity, unit price, cost — followed by a selectable plain-text version (which also lists any non-trainer patterns to pick up). Every export goes through `src/lib/export.ts`: RFC 4180 (quoted fields, doubled quotes, CRLF, a UTF-8 BOM so Excel reads `×` and `→`), and a text cell starting with `=`, `+`, `-`, or `@` is prefixed with `'` so a hostile item name cannot run as a formula — numbers are left alone. The Market board's **Download CSV (N)** writes every filtered and sorted row — not just the current page — the same way (`MARKET_CSV_HEADER`: every column plus ids, verdict, whole-copper prices, UTC hours).
 
 Until the first export writes the `crafts` key the page shows a notice ("Crafts snapshot not yet published") with a **Retry**; any other failure is an alert with the API status.
 
@@ -463,7 +463,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual") + readGzipJson (DecompressionStream) for the keys the Worker must parse
-functions/_lib/mcp.ts           the read-only MCP tools (search_items, get_item_price, top_crafts, plan_leveling, find_deals) over catalog / crafts / deals: 60s per-isolate cache, argument validation, in-place row scans, g/s/c helpers
+functions/_lib/mcp.ts            the read-only MCP tools (search_items, get_item_price, top_crafts, plan_leveling, find_deals) over catalog / crafts / deals: 60s per-isolate cache, argument validation, in-place row scans, g/s/c helpers
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip, mcp), admin routes
@@ -474,11 +474,11 @@ src/lib/floating.ts              placement for the anchored popover and the curs
 src/lib/tablePrefs.ts            per-table column preferences (hidden columns, custom widths) in localStorage `faht_web_table_prefs_v1`, fail-safe with session-memory fallback
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops/crafts calls
-src/lib/market.ts                cached catalog/shard/deals/crafts fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
+src/lib/market.ts                cached catalog/shard/deals/crafts fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis, CSV export rows
 src/lib/deals.ts                 Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
 src/lib/crafts.ts                Crafts board engine: payload ⇄ typed CraftRow join with the catalog, the honest default gates, filters / sort / columns / chips, money and skill-band helpers, the board's CSV rows and the single-craft shopping list (pure, no fetches)
-src/lib/leveling.ts             the Profession Leveling Planner's solver: recipes in the solver's shape, skill-up odds, the cheapest-path plan with steps / gaps / shopping list / patterns, and its CSV rows (pure; shared with the `plan_leveling` MCP tool)
-src/lib/export.ts               RFC 4180 CSV with formula-injection neutralization, Blob-URL download with a data: fallback, and clipboard copy with a textarea fallback
+src/lib/leveling.ts              the Profession Leveling Planner's solver: recipes in the solver's shape, skill-up odds, the cheapest-path plan with steps / gaps / shopping list / patterns, and its CSV rows (pure; shared with the `plan_leveling` MCP tool)
+src/lib/export.ts                RFC 4180 CSV with formula-injection neutralization, Blob-URL download with a data: fallback, and clipboard copy with a textarea fallback
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
 src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals, the Crafts query (?item=, ?prof=, ?skill_min=, ?demand= …) ⇄ /crafts, the Leveling query (?prof=, ?from=, ?to=, ?mode= …) ⇄ /leveling
 src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
@@ -490,6 +490,7 @@ src/components/Money.tsx         copper as gold/silver/copper-tinted spans
 src/components/ItemIcon.tsx      Blizzard item icon with a quality-tinted frame; same-size placeholder when missing or failed
 src/components/StarButton.tsx    the browser-local star toggle (compact row button or labelled on Item Detail)
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
+src/components/CopyButton.tsx    clipboard copy button with transient Copied / Copy failed feedback (uses lib/export.ts)
 src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel + resize handle), ColumnFilterPopover, ColumnsPicker (hide/show columns), TopScrollbar (synced scrollbar above a wide table), FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard, useAnchoredPanel (shared portaled-panel mechanics), useTablePrefs
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
 src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL, Craftable callout), Crafts (every tracked recipe priced; honest default view, expandable reagent breakdown with its shopping list), Leveling (cheapest skill-up path with shopping list and exports), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login

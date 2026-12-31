@@ -1,4 +1,4 @@
-/* Scoped styles for Market Browser (/), Item Detail (/item/:id), and the Deals board (/deals). */
+/* Scoped styles for Market Browser (/), Item Detail (/item/:id), Deals (/deals), Crafts (/crafts), and Leveling (/leveling). */
 
 .mkt-stack {
   display: grid;

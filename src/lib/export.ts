@@ -28,12 +28,12 @@ export function csvField(value: CsvCell): string {
   return NEEDS_QUOTES.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
-/** A whole document: the header row, then every row, CRLF-terminated (empty when there are no rows). */
+/** A whole document: the header row, then every row, CRLF-terminated (header only when there are no rows). */
 export function toCsv(header: readonly string[], rows: readonly (readonly CsvCell[])[]): string {
   return [header, ...rows].map((row) => row.map(csvField).join(",")).join("\r\n") + "\r\n";
 }
 
-/** `leveling-Alchemy-150-225.csv`: the parts lower-cased and slugified, joined with dashes. */
+/** `leveling-alchemy-150-225.csv`: the parts lower-cased and slugified, joined with dashes. */
 export function csvFilename(...parts: readonly (string | number)[]): string {
   const slug = (part: string | number) => String(part).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return `${parts.map(slug).filter(Boolean).join("-")}.csv`;

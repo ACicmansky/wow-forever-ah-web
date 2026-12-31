@@ -157,7 +157,7 @@ export function sellsOnAh(recipe: Pick<LevelingRecipe, "salePrice" | "boe" | "de
   return recipe.demand !== null && recipe.demand !== "LOW" && recipe.soldDayX10 > 0;
 }
 
-/** What one craft costs the leveler under the objective: the reagent cost, less the resale when the output sells (`net` only). */
+/** What one craft costs the leveler under the objective: reagent cost, plus expected deposit less resale when the output sells (`net` only). */
 export function craftCost(recipe: Pick<LevelingRecipe, "matCost" | "salePrice" | "outputQty" | "deposit" | "boe" | "demand" | "soldDayX10">, mode: LevelingMode): number {
   if (recipe.matCost === UNKNOWN) return UNKNOWN;
   if (mode === "mat_cost" || !sellsOnAh(recipe)) return recipe.matCost;
@@ -461,26 +461,26 @@ export const LEVELING_CSV_HEADER: readonly string[] = [
 /** The plan's steps as CSV rows under `LEVELING_CSV_HEADER`: one row per step, money in copper. */
 export function levelingCsvRows(plan: LevelingPlan): LevelingCsvCell[][] {
   return plan.steps.map((step, i): LevelingCsvCell[] => {
-      const { recipe } = step;
-      return [
-        i + 1,
-        step.from,
-        step.to,
-        craftName(recipe),
-        recipe.spellId === UNKNOWN ? null : recipe.spellId,
-        recipe.outputItemId || null,
-        recipe.profession,
-        recipe.spec || null,
-        recipe.sources.join(", ") || null,
-        recipe.patternId > 0 ? recipe.patternId : null,
-        step.colors.join(" → "),
-        round1(step.chanceStart * 100),
-        round1(step.chanceEnd * 100),
-        round1(step.crafts),
-        copper(step.matCost),
-        copper(step.resale),
-        copper(step.deposit),
-        copper(step.net),
+    const { recipe } = step;
+    return [
+      i + 1,
+      step.from,
+      step.to,
+      craftName(recipe),
+      recipe.spellId === UNKNOWN ? null : recipe.spellId,
+      recipe.outputItemId || null,
+      recipe.profession,
+      recipe.spec || null,
+      recipe.sources.join(", ") || null,
+      recipe.patternId > 0 ? recipe.patternId : null,
+      step.colors.join(" → "),
+      round1(step.chanceStart * 100),
+      round1(step.chanceEnd * 100),
+      round1(step.crafts),
+      copper(step.matCost),
+      copper(step.resale),
+      copper(step.deposit),
+      copper(step.net),
       recipe.reagents.map((reagent) => `${reagent.qty} × ${reagentName(reagent)}${reagent.source ? ` (${reagent.source})` : ""}`).join(", "),
     ];
   });
