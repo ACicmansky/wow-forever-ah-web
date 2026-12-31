@@ -69,12 +69,12 @@ test("csvFilename slugifies and joins: lower-case, runs of anything else a dash,
   expect(csvFilename("Ünïcode", "x_y")).toBe("n-code-x-y.csv");
 });
 
-test("downloadCsv writes the BOM + document to an anchor with the filename and downloads it, then cleans up the blob URL", () => {
+test("downloadCsv writes the BOM + document to an anchor with the filename and downloads it, then defers blob URL revocation", async () => {
   const created: Blob[] = [];
   const revoked: string[] = [];
   vi.spyOn(URL, "createObjectURL").mockImplementation((blob: Blob | MediaSource) => {
     created.push(blob as Blob);
-    return "blob:http://localhost/abc";
+    return `blob:http://localhost/abc-${created.length}`;
   });
   vi.spyOn(URL, "revokeObjectURL").mockImplementation((url: string) => {
     revoked.push(url);
@@ -84,15 +84,26 @@ test("downloadCsv writes the BOM + document to an anchor with the filename and d
     clicks.push({ href: this.href, download: this.download });
     expect(this.isConnected).toBe(true); // clicked while attached, as browsers require
   });
-  expect(downloadCsv("plan.csv", ["A", "B"], [["x", 1]])).toBe(true);
-  expect(clicks).toEqual([{ href: "blob:http://localhost/abc", download: "plan.csv" }]);
-  expect(revoked).toEqual(["blob:http://localhost/abc"]);
-  expect(created).toHaveLength(1);
-  expect(created[0]!.type).toBe("text/csv;charset=utf-8");
-  expect(document.querySelectorAll("a")).toHaveLength(0); // the helper anchor is gone
-  // The BOM rides only on the download, never in the pure document.
-  expect(toCsv(["A", "B"], [["x", 1]]).startsWith(CSV_BOM)).toBe(false);
-  expect(downloadText("x.txt", "hi", "text/plain")).toBe(true);
+  vi.useFakeTimers();
+  try {
+    expect(downloadCsv("plan.csv", ["A", "B"], [["x", 1]])).toBe(true);
+    expect(clicks).toEqual([{ href: "blob:http://localhost/abc-1", download: "plan.csv" }]);
+    expect(revoked).toEqual([]);
+    vi.runAllTimers();
+    expect(revoked).toEqual(["blob:http://localhost/abc-1"]);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.type).toBe("text/csv;charset=utf-8");
+    expect(document.querySelectorAll("a")).toHaveLength(0); // the helper anchor is gone
+    // The BOM rides only on the download, never in the pure document.
+    expect(toCsv(["A", "B"], [["x", 1]]).startsWith(CSV_BOM)).toBe(false);
+    expect(downloadText("x.txt", "hi", "text/plain")).toBe(true);
+    expect(revoked).toEqual(["blob:http://localhost/abc-1"]);
+    vi.runAllTimers();
+    expect(revoked).toEqual(["blob:http://localhost/abc-1", "blob:http://localhost/abc-2"]);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await created[0]!.text()).toBe(`${CSV_BOM}A,B\r\nx,1\r\n`);
 });
 
 test("downloadText falls back to a data: URL where createObjectURL is missing", () => {

@@ -202,7 +202,13 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
 
       <section className="mkt-controls" aria-label="Leveling planner">
         <div className="mkt-filters">
-          <select name="prof" className="mkt-select" aria-label="Profession" value={plan.profession} onChange={(e) => update({ profession: e.target.value })}>
+          <select
+            name="prof"
+            className="mkt-select"
+            aria-label="Profession"
+            value={plan.profession}
+            onChange={(e) => update((prev) => (e.target.value === prev.profession ? {} : { profession: e.target.value, spec: null, skip: [] }))}
+          >
             {meta.professions.map((value) => (
               <option key={value} value={value}>
                 {value}
@@ -399,8 +405,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
                   key={`${step.from}:${step.recipe.index}`}
                   step={step}
                   iconBaseUrl={iconBaseUrl}
-                  skipped={query.skip.includes(step.recipe.index)}
-                  onSkip={() => update((prev) => ({ skip: [...prev.skip, step.recipe.index] }))}
+                  onSkip={() => update((prev) => (prev.skip.includes(step.recipe.index) ? {} : { skip: [...prev.skip, step.recipe.index] }))}
                 />
               ))}
             </tbody>
@@ -451,7 +456,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
   );
 }
 
-function StepRow({ step, iconBaseUrl, skipped, onSkip }: { step: LevelingStep; iconBaseUrl: string | null; skipped: boolean; onSkip: () => void }) {
+function StepRow({ step, iconBaseUrl, onSkip }: { step: LevelingStep; iconBaseUrl: string | null; onSkip: () => void }) {
   const { recipe } = step;
   const name = craftName(recipe);
   return (
@@ -510,7 +515,7 @@ function StepRow({ step, iconBaseUrl, skipped, onSkip }: { step: LevelingStep; i
         </span>
       </td>
       <td>
-        <button type="button" className="mkt-lvl-skip" aria-pressed={skipped} aria-label={`${skipped ? "Skipped" : "Plan around"} ${name}`} title="Leave this recipe out and plan around it" onClick={onSkip}>
+        <button type="button" className="mkt-lvl-skip" aria-label={`Plan around ${name}`} title="Leave this recipe out and plan around it" onClick={onSkip}>
           ×
         </button>
       </td>
@@ -559,7 +564,7 @@ function ShoppingGroup({ title, items, source }: { title: string; items: readonl
   );
 }
 
-/** A skill bound typed as a whole number; an empty or invalid field keeps the last value and reopens as it on blur. */
+/** A skill bound typed as a whole number clamped to `[1, MAX_SKILL_POINT]`; an empty or invalid field keeps the last value and reopens as it on blur. */
 function SkillInput({ id, value, onCommit }: { id: string; value: number; onCommit: (next: number) => void }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
@@ -572,8 +577,14 @@ function SkillInput({ id, value, onCommit }: { id: string; value: number; onComm
       max={MAX_SKILL_POINT}
       value={text}
       onChange={(e) => {
-        setText(e.target.value);
-        if (/^\d+$/.test(e.target.value) && Number.isSafeInteger(Number(e.target.value))) onCommit(Number(e.target.value));
+        const raw = e.target.value;
+        if (/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw))) {
+          const clamped = Math.min(MAX_SKILL_POINT, Math.max(1, Number(raw)));
+          setText(String(clamped));
+          if (clamped !== value) onCommit(clamped);
+        } else {
+          setText(raw);
+        }
       }}
       onBlur={() => setText(String(value))}
     />

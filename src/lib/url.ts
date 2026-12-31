@@ -25,7 +25,7 @@ import {
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
 import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
 import type { CraftsMeta, CraftsQuery } from "./crafts";
-import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, type LevelingQuery } from "./leveling";
+import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, type LevelingQuery } from "./leveling";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -198,23 +198,27 @@ const uniqueList = (raw: string | null, allowed: readonly string[]): string[] =>
  * The `/leveling` planner's query encoded in a query string, or null when it carries no leveling key at all (the
  * bare `/leveling`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a
  * profession, specialization, or pattern source it does not list is ignored like any other junk value, and the
- * profession falls back to `defaultProfession` (what the bare URL plans). The skill bounds are read as typed —
- * the planner itself clamps them and runs low → high.
+ * profession falls back to `defaultProfession` (what the bare URL plans). Skill bounds are clamped to
+ * `[1, MAX_SKILL_POINT]` without swapping; the planner runs low → high.
  */
 export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProfession: string): LevelingQuery | null {
   const params = new URLSearchParams(search);
   if (![...params.keys()].some((key) => LEVELING_KEYS.has(key))) return null;
   const picked = (raw: string | null, allowed: readonly string[]): string | null => (raw !== null && allowed.includes(raw) ? raw : null);
+  const skillBound = (raw: string | null, fallback: number): number => {
+    const value = wholeNumber(raw);
+    return value === null ? fallback : clampSkillPoint(value, fallback);
+  };
   return {
     profession: picked(params.get("prof"), meta.professions) ?? defaultProfession,
-    from: wholeNumber(params.get("from")) ?? DEFAULT_LEVELING_QUERY.from,
-    to: wholeNumber(params.get("to")) ?? DEFAULT_LEVELING_QUERY.to,
+    from: skillBound(params.get("from"), DEFAULT_LEVELING_QUERY.from),
+    to: skillBound(params.get("to"), DEFAULT_LEVELING_QUERY.to),
     mode: one(params, "mode", LEVELING_MODES, DEFAULT_LEVELING_QUERY.mode),
     sources: uniqueList(params.get("src"), meta.sources),
     spec: picked(params.get("spec"), meta.specs),
     excludeBop: params.get("nobop") === "1",
     includeCooldowns: params.get("cd") === "1",
-    skip: [...new Set((params.get("skip") ?? "").split(",").filter((value) => /^\d+$/.test(value)).map(Number))],
+    skip: [...new Set((params.get("skip") ?? "").split(",").map(wholeNumber).filter((value): value is number => value !== null))],
   };
 }
 

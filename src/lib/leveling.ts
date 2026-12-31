@@ -6,9 +6,11 @@
  * The model. A recipe craftable at skill `s` (`req ≤ s`) has a skill-up chance by difficulty colour at that
  * point: orange 100 %, yellow falling linearly from 100 % at `yellow` to 50 % at `green`, green falling from
  * 50 % to 0 at `gray`, gray never (the vanilla rule `chance = (gray − skill) / (gray − yellow)`, with green the
- * midpoint). Expected crafts per skill point = `1 / chance`, and the expected cost per point = the craft's cost
- * ÷ its chance. Every skill point is decided on its own — nothing carries between points — so the cheapest path
- * is the cheapest recipe at each point, grouped into consecutive steps of the same recipe.
+ * midpoint). Expected crafts per skill point = `1 / chance`. Net-loss crafts (`cost ≥ 0`) rank by expected cost
+ * per point (`cost / chance`); profitable crafts (`cost < 0`) rank by `cost × chance` so higher skill-up chance
+ * (orange / yellow) beats near-gray green instead of farming paper profit by failing skill-ups. Every skill point
+ * is decided on its own — nothing carries between points — grouped into consecutive steps of the same recipe,
+ * with honest expected totals (`1 / chance` per point).
  *
  * The objective. `mat_cost` pays the full reagent cost of every craft. `net` credits what the output sells for
  * (the board's own conservative sale net of the 5 % AH cut, less the expected deposit) — but only for an output
@@ -150,16 +152,16 @@ export function skillUpChance(req: number, yellow: number, green: number, gray: 
 export const grossSale = (recipe: Pick<LevelingRecipe, "salePrice" | "outputQty">): number => (recipe.salePrice > 0 ? Math.floor(recipe.salePrice * AH_CUT_FACTOR) * recipe.outputQty : 0);
 
 /** An output that really sells: an AH price, MED / HIGH demand backed by a confident sale, and never BoP. */
-export function sellsOnAh(recipe: Pick<LevelingRecipe, "salePrice" | "boe" | "demand" | "soldDayX10" | "netProfit" | "matCost">): boolean {
-  if (!(recipe.salePrice > 0) || recipe.boe === 0 || recipe.netProfit === UNKNOWN || recipe.matCost === UNKNOWN) return false;
+export function sellsOnAh(recipe: Pick<LevelingRecipe, "salePrice" | "boe" | "demand" | "soldDayX10" | "matCost">): boolean {
+  if (!(recipe.salePrice > 0) || recipe.boe === 0 || recipe.matCost === UNKNOWN) return false;
   return recipe.demand !== null && recipe.demand !== "LOW" && recipe.soldDayX10 > 0;
 }
 
 /** What one craft costs the leveler under the objective: the reagent cost, less the resale when the output sells (`net` only). */
-export function craftCost(recipe: LevelingRecipe, mode: LevelingMode): number {
+export function craftCost(recipe: Pick<LevelingRecipe, "matCost" | "salePrice" | "outputQty" | "deposit" | "boe" | "demand" | "soldDayX10">, mode: LevelingMode): number {
   if (recipe.matCost === UNKNOWN) return UNKNOWN;
   if (mode === "mat_cost" || !sellsOnAh(recipe)) return recipe.matCost;
-  return -recipe.netProfit; // mat cost + expected deposit − conservative sale
+  return recipe.matCost + (recipe.deposit > 0 ? recipe.deposit : 0) - grossSale(recipe);
 }
 
 // ---------------------------------------------------------------------------
@@ -186,11 +188,14 @@ export interface LevelingQuery {
 
 export const DEFAULT_LEVELING_QUERY: LevelingQuery = { profession: "", from: DEFAULT_LEVEL_FROM, to: DEFAULT_LEVEL_TO, mode: "net", sources: [], spec: null, excludeBop: false, includeCooldowns: false, skip: [] };
 
+/** Clamps any safe integer skill point to `[1, MAX_SKILL_POINT]`, falling back for non-integer values. */
+export const clampSkillPoint = (value: number, fallback: number): number =>
+  Number.isSafeInteger(value) ? Math.min(MAX_SKILL_POINT, Math.max(1, value)) : fallback;
+
 /** Whole skill points inside `[1, MAX_SKILL_POINT]`; the plan runs from the lower to the higher. */
 export function clampSkillRange(from: number, to: number): { from: number; to: number } {
-  const clamp = (value: number, fallback: number): number => (Number.isSafeInteger(value) && value >= 1 ? Math.min(value, MAX_SKILL_POINT) : fallback);
-  const a = clamp(from, DEFAULT_LEVEL_FROM);
-  const b = clamp(to, DEFAULT_LEVEL_TO);
+  const a = clampSkillPoint(from, DEFAULT_LEVEL_FROM);
+  const b = clampSkillPoint(to, DEFAULT_LEVEL_TO);
   return a <= b ? { from: a, to: b } : { from: b, to: a };
 }
 
@@ -293,8 +298,9 @@ const exclusionOf = (recipe: LevelingRecipe, query: LevelingQuery): Exclusion | 
 /**
  * The cheapest path from `query.from` to `query.to` over `recipes`. Consecutive skill points that pick the same
  * recipe form one step; a point with no eligible recipe (nothing learnable yet, or everything gray or filtered
- * out) opens a gap. Ties cost-first, then the higher skill-up chance, then the snapshot's own order, so the plan
- * is deterministic.
+ * out) opens a gap. Net-loss recipes rank by `cost / chance` and profitable recipes by `cost * chance`; exact
+ * ties break by higher skill-up chance, lower reagent cost, then the snapshot's own order, so the plan is
+ * deterministic.
  */
 export function planLeveling(recipes: readonly LevelingRecipe[], query: LevelingQuery): LevelingPlan {
   const range = clampSkillRange(query.from, query.to);
@@ -310,15 +316,21 @@ export function planLeveling(recipes: readonly LevelingRecipe[], query: Leveling
   const gaps: LevelingGap[] = [];
   for (let skill = range.from; skill < range.to; skill++) {
     let best: { recipe: LevelingRecipe; chance: number } | null = null;
-    let bestCost = Infinity;
+    let bestScore = Infinity;
     for (const { recipe, cost } of eligible) {
       const chance = skillUpChance(recipe.req, recipe.yellow, recipe.green, recipe.gray, skill);
       if (chance === null || chance <= 0) continue;
-      const perPoint = cost / chance;
-      // Cheapest first; an exact tie goes to the higher skill-up chance (fewer crafts), then the snapshot's order.
-      if (perPoint < bestCost || (perPoint === bestCost && best !== null && (chance > best.chance || (chance === best.chance && recipe.index < best.recipe.index)))) {
+      const score = cost >= 0 ? cost / chance : cost * chance;
+      const better =
+        score < bestScore ||
+        (score === bestScore &&
+          best !== null &&
+          (chance > best.chance ||
+            (chance === best.chance &&
+              (recipe.matCost < best.recipe.matCost || (recipe.matCost === best.recipe.matCost && recipe.index < best.recipe.index)))));
+      if (better) {
         best = { recipe, chance };
-        bestCost = perPoint;
+        bestScore = score;
       }
     }
     const draft = drafts[drafts.length - 1];

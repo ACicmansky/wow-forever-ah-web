@@ -164,13 +164,28 @@ test("the controls write the URL: profession, skill range, objective, pattern so
   await ui.type(ui.$<HTMLInputElement>("#level-to")!, "275");
   expect(ui.url()).toBe("/leveling?prof=Leatherworking&from=250&to=275");
   expect(ui.plan()).toEqual([["250 → 275", "Cured Rugged Hide spell #19053", "orange", "100%", "≈ 25"]]);
-  // An emptied field keeps the last value and comes back on blur.
+  // An emptied field keeps the last value and comes back on blur; out-of-range integers clamp to [1, 999].
   const from = ui.$<HTMLInputElement>("#level-from")!;
+  const to = ui.$<HTMLInputElement>("#level-to")!;
   await ui.type(from, "");
   expect(ui.url()).toContain("from=250");
   await act(async () => from.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
   await settle();
   expect(from.value).toBe("250");
+  await ui.type(from, "0");
+  expect(from.value).toBe("1");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&to=275");
+  await ui.type(to, "4000");
+  expect(to.value).toBe("999");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&to=999");
+  await ui.type(to, "9999999999999999999999");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&to=999");
+  await act(async () => to.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true })));
+  await settle();
+  expect(to.value).toBe("999");
+  await ui.type(from, "250");
+  await ui.type(to, "275");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&from=250&to=275");
 
   await ui.click(ui.button("Mat cost"));
   expect(ui.url()).toBe("/leveling?prof=Leatherworking&from=250&to=275&mode=mat_cost");
@@ -214,6 +229,7 @@ test("× plans around a recipe: the next cheapest takes over, the skipped one is
   expect(ui.plan().map((row) => row[1])).toEqual(["Charger's Belt spell #19055", "Cured Rugged Hide spell #19053", "Living Leggings spell #19067"]);
   const skip = (craft: string) => ui.step(craft)!.querySelector<HTMLButtonElement>(".mkt-lvl-skip")!;
   expect(skip("Cured Rugged Hide").getAttribute("aria-label")).toBe("Plan around Cured Rugged Hide");
+  expect(skip("Cured Rugged Hide").hasAttribute("aria-pressed")).toBe(false);
   await ui.click(skip("Cured Rugged Hide"));
   expect(ui.url()).toBe("/leveling?prof=Leatherworking&from=100&skip=7");
   expect(ui.plan().map((row) => row.slice(0, 2))).toEqual([
@@ -240,6 +256,25 @@ test("× plans around a recipe: the next cheapest takes over, the skipped one is
   ]);
   await fresh.unmount();
   await ui.unmount();
+});
+
+test("switching professions clears profession-specific spec and skip filters; out-of-range URL skill bounds clamp cleanly", async () => {
+  const ui = await renderBoard("?prof=Leatherworking&from=250&to=300&spec=Elemental+Leatherworking&skip=7");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&from=250&spec=Elemental+Leatherworking&skip=7");
+  expect(ui.button("Reset filters")).not.toBeNull();
+  await ui.type(ui.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Blacksmithing");
+  expect(ui.url()).toBe("/leveling?prof=Blacksmithing&from=250");
+  expect(ui.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("");
+  expect(ui.button("Reset filters")).toBeNull();
+  expect(ui.plan()).toEqual([["265 → 300", "Arcanite Skeleton Key spell #17192", "orange → yellow", "100% → 82%", "≈ 36"]]);
+  await ui.unmount();
+
+  const clamped = await renderBoard("?prof=Leatherworking&from=200&to=0");
+  expect(clamped.url()).toBe("/leveling?prof=Leatherworking&from=200&to=1");
+  expect(clamped.$<HTMLInputElement>("#level-from")!.value).toBe("200");
+  expect(clamped.$<HTMLInputElement>("#level-to")!.value).toBe("1");
+  expect(clamped.plan()).toEqual([["100 → 170", "Charger's Belt spell #19055", "orange → yellow → green", "100% → 2%", "≈ 245"]]);
+  await clamped.unmount();
 });
 
 test("the export buttons: plan CSV, shopping-list copy and CSV, Auctionator searches; all disabled with nothing to export", async () => {

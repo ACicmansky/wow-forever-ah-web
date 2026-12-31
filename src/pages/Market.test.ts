@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Router } from "../lib/router";
 import { downloadCsv } from "../lib/export";
-import { MARKET_CSV_HEADER } from "../lib/market";
+import { MARKET_CSV_HEADER, clearMarketCache } from "../lib/market";
 import { PRIMARY_COL_MIN_WIDTH, TABLE_PREFS_KEY } from "../lib/tablePrefs";
 import { Market } from "./Market";
 
@@ -19,13 +19,14 @@ vi.mock("../lib/export", async (original) => ({ ...(await original<typeof import
 
 const CATALOG = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/catalog.json"), "utf8"));
 
-async function renderMarket(search: string) {
+async function renderMarket(search: string, catalog = CATALOG) {
+  clearMarketCache();
   window.history.replaceState(null, "", `/${search}`);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) =>
       String(input).includes("/api/market/catalog")
-        ? new Response(JSON.stringify(CATALOG), { status: 200, headers: { "content-type": "application/json" } })
+        ? new Response(JSON.stringify(catalog), { status: 200, headers: { "content-type": "application/json" } })
         : new Response("{}", { status: 404 }),
     ),
   );
@@ -107,20 +108,59 @@ test("Download CSV carries every filtered and sorted row â€” not just the page â
   const [filename, header, rows] = vi.mocked(downloadCsv).mock.calls[0]!;
   expect(filename).toBe("market.csv");
   expect(header).toEqual(MARKET_CSV_HEADER);
-  // The same rows, in the same order, as the helper builds them from the shown items.
-  const shown = [...ui.container.querySelectorAll("tbody tr")].map((row) => row.querySelector("td .mkt-item-link")!.textContent);
-  expect(shown).toHaveLength(2);
-  expect(rows!.map((row) => row[1])).toEqual(shown);
-  const first = rows![0]!;
-  expect(first.slice(0, 2)).toEqual([shown[0] === "Thorium Bar" ? 12359 : 12360, shown[0]]);
-  expect(first.slice(6, 10).every((cell) => Number.isInteger(cell))).toBe(true); // Low30, Min, 7d med, 24h med: whole copper, never a float
+  expect(rows).toEqual([
+    [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
+    [12360, "Thorium Ore", "COM", "COMMON", 55, "FAIR", 2320, 2320, 2450, 2400, -5.3, 3, -10.8, 16, 9.2, 9000, 4210.6, 2.1, 0.21, "HIGH", 125],
+  ]);
+
+  const manyRows = Array.from({ length: 105 }, (_, i) => [
+    1001 + i,
+    `Test Herb ${String(i + 1).padStart(3, "0")}`,
+    "COMMON",
+    7,
+    6,
+    10,
+    50,
+    0,
+    1,
+    0,
+    0,
+    100,
+    100,
+    100,
+    50,
+    i + 1,
+    0.1,
+    1,
+    "HIGH",
+    false,
+    null,
+    null,
+    null,
+    null,
+    100,
+    null,
+  ]);
+  const paged = await renderMarket("?kind=all", { ...CATALOG, rows: manyRows });
+  expect(paged.container.querySelectorAll("tbody tr")).toHaveLength(100);
+  const pagedButton = paged.container.querySelector<HTMLButtonElement>(".mkt-toolbar-actions button")!;
+  expect(pagedButton.textContent).toBe("Download CSV (105)");
+  await act(async () => pagedButton.click());
+  expect(downloadCsv).toHaveBeenCalledTimes(2);
+  const pagedCsvRows = vi.mocked(downloadCsv).mock.calls[1]![2]!;
+  expect(pagedCsvRows).toHaveLength(105);
+  expect(pagedCsvRows[0]!.slice(0, 2)).toEqual([1105, "Test Herb 105"]);
+  expect(pagedCsvRows[99]!.slice(0, 2)).toEqual([1006, "Test Herb 006"]);
+  expect(pagedCsvRows[100]!.slice(0, 2)).toEqual([1005, "Test Herb 005"]);
+  expect(pagedCsvRows[104]!.slice(0, 2)).toEqual([1001, "Test Herb 001"]);
 
   const empty = await renderMarket("?q=zzzz-nothing-matches-this");
   const dead = empty.container.querySelector<HTMLButtonElement>(".mkt-toolbar-actions button")!;
   expect(dead.textContent).toBe("Download CSV (0)");
   expect(dead.disabled).toBe(true);
   await act(async () => dead.click());
-  expect(downloadCsv).toHaveBeenCalledTimes(1);
+  expect(downloadCsv).toHaveBeenCalledTimes(2);
   await empty.unmount();
+  await paged.unmount();
   await ui.unmount();
 });

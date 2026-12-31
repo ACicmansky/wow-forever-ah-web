@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { catalogItems } from "../types/ah";
 import type { CraftsPayload } from "../types/ah";
 import { Router } from "../lib/router";
-import { CRAFT_CSV_HEADER, CRAFT_REAGENT_CSV_HEADER, buildCraftRows, craftReagentCsvRows, craftShoppingListText } from "../lib/crafts";
+import { CRAFT_CSV_HEADER, CRAFT_REAGENT_CSV_HEADER } from "../lib/crafts";
 import { downloadCsv } from "../lib/export";
 import { clearMarketCache } from "../lib/market";
 import { TABLE_PREFS_KEY } from "../lib/tablePrefs";
@@ -514,7 +514,13 @@ test("Download CSV carries the filtered rows; an expanded row carries its own sh
   const [filename, header, rows] = vi.mocked(downloadCsv).mock.calls[0]!;
   expect(filename).toBe("crafts-all.csv");
   expect(header).toEqual(CRAFT_CSV_HEADER);
-  expect(rows!.map((row) => row[2])).toEqual(ui.names());
+  expect(rows!.map((row) => [row[1], row[2], row[16]])).toEqual([
+    [15060, "Living Leggings", 369484],
+    [15063, "Devilsaur Gauntlets", 248082],
+    [15872, "Arcanite Skeleton Key", 12842],
+    [12361, "Arcanite Bar", 6430],
+    [15407, "Cured Rugged Hide", 875],
+  ]);
   expect(rows![0]).toHaveLength(25);
 
   // The export row sits inside the expanded card, above the breakdown, and names its craft.
@@ -527,13 +533,20 @@ test("Download CSV carries the filtered rows; an expanded row carries its own sh
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   await ui.click(ui.button("Copy list"));
-  expect(writeText).toHaveBeenLastCalledWith(craftShoppingListText(buildCraftRows(PAYLOAD, CATALOG)[10]!));
+  expect(writeText).toHaveBeenLastCalledWith(
+    "Devilsaur Gauntlets — Leatherworking · 15g 33s 28c of reagents a craft\n40 × Rugged Leather — AH\n4 × Cured Rugged Hide — Self-craft\n4 × Ironweb Spider Silk — AH\n1 × Rugged Thread — Vendor",
+  );
   expect(ui.button("Copied ✓")).not.toBeNull();
   await ui.click(ui.button("Copy Auctionator searches"));
   expect(writeText).toHaveBeenLastCalledWith('"Rugged Leather"\n"Ironweb Spider Silk"');
   await ui.click(ui.button("Download (CSV)"));
   expect(vi.mocked(downloadCsv).mock.calls[1]!.slice(0, 2)).toEqual(["craft-15063.csv", CRAFT_REAGENT_CSV_HEADER]);
-  expect(vi.mocked(downloadCsv).mock.calls[1]![2]).toEqual(craftReagentCsvRows(buildCraftRows(PAYLOAD, CATALOG)[10]!));
+  expect(vi.mocked(downloadCsv).mock.calls[1]![2]).toEqual([
+    [8170, "Rugged Leather", 40, 2, 80, "AH"],
+    [15407, "Cured Rugged Hide", 4, 5062, 20248, "Self-craft"],
+    [14227, "Ironweb Spider Silk", 4, 32000, 128000, "AH"],
+    [14341, "Rugged Thread", 1, 5000, 5000, "Vendor"],
+  ]);
   // Two cards open at once: each carries its own export row.
   await ui.click(ui.row("Cured Rugged Hide").querySelector(".mkt-craft-expand")!);
   expect(ui.$$("tr.mkt-craft-detail")).toHaveLength(2);

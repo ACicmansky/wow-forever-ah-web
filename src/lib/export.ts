@@ -55,7 +55,7 @@ export function downloadText(filename: string, text: string, mime = "text/csv;ch
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  if (blobUrl !== null) URL.revokeObjectURL(blobUrl);
+  if (blobUrl !== null) setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
   return true;
 }
 

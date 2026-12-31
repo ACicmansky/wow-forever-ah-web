@@ -292,8 +292,13 @@ describe("parseLevelingQuery / levelingSearch", () => {
       sources: ["trainer"], // the junk source is dropped, the duplicate collapses
       skip: [7],
     });
-    expect(parseLevelingQuery("?from=0&to=999999", META, DEFAULT_PROFESSION)).toMatchObject({ from: 0, to: 999999 }); // read as typed: the planner clamps
+    expect(parseLevelingQuery("?from=0&to=999999", META, DEFAULT_PROFESSION)).toMatchObject({ from: 1, to: 999 });
+    expect(parseLevelingQuery("?from=200&to=0", META, DEFAULT_PROFESSION)).toMatchObject({ from: 200, to: 1 });
     expect(parseLevelingQuery("?from=300&to=150", META, DEFAULT_PROFESSION)).toMatchObject({ from: 300, to: 150 }); // never swapped in the URL: the planner runs low → high
+    expect(parseLevelingQuery("?skip=9999999999999999999999", META, DEFAULT_PROFESSION)?.skip).toEqual([]);
+    const parsedSkip = parseLevelingQuery("?skip=7%2C9999999999999999999999", META, DEFAULT_PROFESSION)!;
+    expect(parsedSkip.skip).toEqual([7]);
+    expect(levelingSearch(parsedSkip, META, DEFAULT_PROFESSION)).toBe("?skip=7");
     expect(parseLevelingQuery("?prof=", META, DEFAULT_PROFESSION)?.profession).toBe(DEFAULT_PROFESSION);
     expect(parseLevelingQuery("?nope=1", META, DEFAULT_PROFESSION)).toBeNull(); // no leveling key at all: nothing asked for
     expect(parseLevelingQuery("?prof=Necromancy", META, DEFAULT_PROFESSION)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION }); // a leveling key with junk only is still a leveling URL

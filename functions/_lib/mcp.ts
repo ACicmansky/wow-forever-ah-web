@@ -10,7 +10,7 @@ import type { CatalogPayload, CraftEvalRow, CraftsPayload, DealsPayload, DemandC
 import { formatMoney } from "../../src/lib/money";
 import { DEFAULT_ICON_BASE_URL, resolveIconUrl } from "../../src/lib/icons";
 import { describeVerdict, verdictFor, verdictPct, type Verdict } from "../../src/lib/verdict";
-import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, levelingRecipes, needOf, planLeveling as solveLeveling, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
+import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, MAX_SKILL_POINT, levelingRecipes, needOf, planLeveling as solveLeveling, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
 
 export type Json = Record<string, unknown>;
 type CatalogRow = unknown[];
@@ -42,7 +42,6 @@ const DEFAULT_LIMIT = 20;
 const MAX_FILTER_LEN = 60;
 const MAX_LIST_LEN = 32;
 const MAX_SKILL = 9999;
-const MAX_SKILL_POINT = 999;
 const KV_CACHE_TTL_MS = 60_000;
 const DEMAND_LEVELS = ["HIGH", "MED", "LOW"] as const satisfies readonly DemandConfidence[];
 const DEMAND_GATES = ["HIGH", "MED", "ALL"] as const;

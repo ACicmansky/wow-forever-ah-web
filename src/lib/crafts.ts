@@ -10,6 +10,7 @@
 import type { CatalogItem, CraftEvalRow, CraftMatSource, CraftsPayload, DemandConfidence } from "../types/ah";
 import { activeChips, allFilters, filterRows, isEncoded, sortRows, withoutFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState, FilterValue, SortDir, SortState } from "./columnFilters";
+import { grossSale as netSale, skillColor } from "./leveling";
 import { DEMAND_RANK, itemDisplayName } from "./market";
 import { formatMoney } from "./money";
 import type { CsvCell } from "./export";
@@ -22,7 +23,6 @@ export const DEMAND_BY_IDX: readonly DemandConfidence[] = ["LOW", "MED", "HIGH"]
 /** Blizzard's `ItemQuality` 0..7, for an output the catalog does not know. */
 export const CRAFT_QUALITIES = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"] as const;
 const SOURCE_LABEL: Record<string, string> = { vendor: "Vendor", drop: "Drop", quest: "Quest", trainer: "Trainer", favor: "Favor", craft: "Crafted", fish: "Fishing" };
-const AH_CUT_FACTOR = 0.95; // ah_quant.AH_CUT_FACTOR: the sale nets floor(sale × 0.95) per unit
 
 export interface CraftReagent {
   itemId: number;
@@ -139,7 +139,7 @@ const known = (value: number): number | null => (value === UNKNOWN ? null : valu
 
 /** The sale as the exporter counts it: `floor(sale × 0.95)` per unit, times the output quantity. */
 export function grossSale(row: CraftRow): number {
-  return row.salePrice > 0 ? Math.floor(row.salePrice * AH_CUT_FACTOR) * row.outputQty : UNKNOWN;
+  return row.salePrice > 0 ? netSale(row) : UNKNOWN;
 }
 /** The 5 % AH cut on the gross sale (the part the house keeps). */
 export function ahCut(row: CraftRow): number {
@@ -187,14 +187,7 @@ export function craftsForItem(payload: CraftsPayload, catalog: readonly CatalogI
  * The difficulty colour of a recipe at a given skill: orange up to `yellow`, yellow up to `green`, green up to
  * `gray`, gray beyond; null below `req` (not craftable yet) or without the bands.
  */
-export function skillBand(req: number, yellow: number, green: number, gray: number, skill: number): "orange" | "yellow" | "green" | "gray" | null {
-  if (req < 0 || yellow < 0 || green < 0 || gray < 0) return null;
-  if (skill < req) return null;
-  if (skill < yellow) return "orange";
-  if (skill < green) return "yellow";
-  if (skill < gray) return "green";
-  return "gray";
-}
+export const skillBand = skillColor;
 
 export const craftSourceLabel = (source: string): string => SOURCE_LABEL[source] ?? source.charAt(0).toUpperCase() + source.slice(1);
 

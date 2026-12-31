@@ -2120,11 +2120,6 @@ a.mkt-item-link:hover {
   background: var(--panel-2);
 }
 
-.mkt-lvl-skip[aria-pressed="true"] {
-  color: var(--gold);
-  border-color: var(--gold);
-}
-
 /* The shopping list card: grouped table, copy buttons, and the selectable plain text */
 .mkt-lvl-shopping {
   display: grid;

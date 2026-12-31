@@ -42,12 +42,10 @@ const query = (patch: Partial<LevelingQuery> = {}): LevelingQuery => ({ ...DEFAU
 const plan = (patch: Partial<LevelingQuery> = {}, recipes: readonly LevelingRecipe[] = RECIPES) => planLeveling(recipes, query(patch));
 /** `[from, to, outputItemId]` per step, then the gaps. */
 const shape = (p: ReturnType<typeof plan>) => [p.steps.map((s) => [s.from, s.to, s.recipe.outputItemId]), p.gaps.map((g) => [g.from, g.to])];
-/** The expected crafts of a step, summed point by point from the public chance model. */
-const craftsOf = (recipe: LevelingRecipe, from: number, to: number): number => {
-  let sum = 0;
-  for (let s = from; s < to; s++) sum += 1 / skillUpChance(recipe.req, recipe.yellow, recipe.green, recipe.gray, s)!;
-  return sum;
-};
+/** Worked expected crafts from the linear skill-up spec: 20 orange + sum_{n=1}^{50} 50/n for Charger's Belt 100–170. */
+const BELT_CRAFTS_100_170 = 244.96026691647126;
+/** Worked expected crafts from the linear skill-up spec: 25 orange + sum_{n=26}^{50} 50/n for Rugged Leather 250–300. */
+const LEATHER_CRAFTS_250_300 = 59.16235802879591;
 
 /** A priced, liquid recipe with the given bands; every reagent `1 × Empty Vial @ 6c` off the AH unless said otherwise. */
 function recipe(index: number, patch: Partial<LevelingRecipe> = {}): LevelingRecipe {
@@ -170,7 +168,16 @@ describe("levelingRecipes: the payload in the solver's shape", () => {
     expect(sellsOnAh(byOutput(9375))).toBe(false); // LOW demand, no confident sale
     expect(sellsOnAh(byOutput(117))).toBe(false); // unpriced
     expect(sellsOnAh({ ...byOutput(15407), soldDayX10: UNKNOWN })).toBe(false); // HIGH demand but no confident sale
-    expect(sellsOnAh({ ...byOutput(15407), netProfit: UNKNOWN })).toBe(false);
+    expect(sellsOnAh({ ...byOutput(15407), matCost: UNKNOWN })).toBe(false);
+    // A valid -1c loss on a priced liquid craft must not collide with UNKNOWN (-1): it still sells on the AH.
+    const minusOneLoss = recipe(90, { matCost: 10000, salePrice: 10526, outputQty: 1, deposit: 0, netProfit: -1, demand: "HIGH", soldDayX10: 50 });
+    const minusTwoLoss = recipe(91, { matCost: 10001, salePrice: 10526, outputQty: 1, deposit: 0, netProfit: -2, demand: "HIGH", soldDayX10: 50 });
+    expect(sellsOnAh(minusOneLoss)).toBe(true);
+    expect(craftCost(minusOneLoss, "net")).toBe(1);
+    const minusOnePlan = planLeveling([minusTwoLoss, minusOneLoss], query({ from: 1, to: 2 }));
+    expect(minusOnePlan.steps).toHaveLength(1);
+    expect(minusOnePlan.steps[0]!.recipe.index).toBe(90);
+    expect([minusOnePlan.steps[0]!.resale, minusOnePlan.steps[0]!.deposit, minusOnePlan.steps[0]!.net]).toEqual([9999, 0, 1]);
     expect(craftCost(byOutput(15063), "mat_cost")).toBe(153328);
     expect(craftCost(byOutput(15063), "net")).toBe(-248082); // the deposit is part of the exporter's net
     expect(craftCost(byOutput(15472), "net")).toBe(5004); // BoP: kept, so full cost
@@ -197,7 +204,7 @@ describe("planLeveling: the Leatherworking sample", () => {
     // Charger's Belt: BoP and LOW demand, so full reagent cost; orange → yellow → green with the chance falling point by point.
     expect(belt!.colors).toEqual(["orange", "yellow", "green"]);
     expect([belt!.chanceStart, belt!.chanceEnd]).toEqual([1, 0.02]);
-    expect(belt!.crafts).toBeCloseTo(craftsOf(belt!.recipe, 100, 170), 9);
+    expect(belt!.crafts).toBeCloseTo(BELT_CRAFTS_100_170, 9);
     expect(belt!.crafts).toBeGreaterThan(240);
     expect([belt!.resale, belt!.deposit, belt!.net]).toEqual([0, 0, belt!.matCost]);
     expect(belt!.matCost).toBeCloseTo(belt!.crafts * 5004, 6);
@@ -227,7 +234,7 @@ describe("planLeveling: the Leatherworking sample", () => {
     const leather = p.steps[1]!;
     expect(leather.colors).toEqual(["orange", "yellow"]);
     expect([leather.chanceStart, leather.chanceEnd]).toEqual([1, 0.52]);
-    expect(leather.crafts).toBeCloseTo(25 + craftsOf(leather.recipe, 275, 300), 9);
+    expect(leather.crafts).toBeCloseTo(LEATHER_CRAFTS_250_300, 9);
     expect([leather.matCost, leather.resale, leather.net]).toEqual([leather.crafts, 0, leather.crafts]); // 1c of reagents a craft
     expect(p.totals.net).toBeCloseTo(p.steps[0]!.net + leather.crafts, 9);
   });
@@ -240,6 +247,8 @@ describe("planLeveling: the Leatherworking sample", () => {
     expect(shape(plan({ from: 180, to: 220 }))).toEqual([[], [[180, 220]]]);
     expect(shape(plan({ from: 170, to: 171 }))).toEqual([[], [[170, 171]]]); // everything gray: a gap, not a crash
     expect(clampSkillRange(0, 4000)).toEqual({ from: 1, to: 999 });
+    expect(clampSkillRange(200, 0)).toEqual({ from: 1, to: 200 });
+    expect(clampSkillRange(-5, 200)).toEqual({ from: 1, to: 200 });
     expect(clampSkillRange(1.5, Number.NaN)).toEqual({ from: 1, to: 300 });
     expect(clampSkillRange(500, 500)).toEqual({ from: 500, to: 500 });
   });
@@ -356,14 +365,49 @@ describe("planLeveling: the Leatherworking sample", () => {
 });
 
 describe("planLeveling: ties, cooldowns, and edge shapes", () => {
-  test("an exact cost tie goes to the higher skill-up chance, then to the snapshot's own order", () => {
-    // `craft 0` is green at skill 10 (chance 0.5, cost 4 → 8 a point); `craft 1` is orange (chance 1, cost 8). Same price, fewer crafts: craft 1.
+  test("net mode profitable ranking: higher skill-up chance beats near-gray green instead of farming failed skill-ups, while keeping honest expected totals", () => {
+    // At skill 224: green 1 point before gray (chance 0.02, +5s/craft) vs orange (chance 1.0, +1g/craft).
+    const nearGrayGreen = recipe(0, { req: 150, yellow: 175, green: 200, gray: 225, matCost: 500, salePrice: 1053, deposit: 0, netProfit: 500 }); // floor(1053*0.95)=1000 → cost -500
+    const orangeProfit = recipe(1, { req: 200, yellow: 230, green: 240, gray: 250, matCost: 10000, salePrice: 21053, deposit: 0, netProfit: 10000 }); // floor(21053*0.95)=20000 → cost -10000
+    const sameProfitOrange = recipe(2, { req: 200, yellow: 230, green: 240, gray: 250, matCost: 500, salePrice: 1053, deposit: 0, netProfit: 500 }); // cost -500, chance 1.0
+    const breakEven = recipe(3, { req: 200, yellow: 230, green: 240, gray: 250, matCost: 1000, salePrice: 1053, deposit: 0, netProfit: 0 }); // cost 0
+    const netLoss = recipe(4, { req: 200, yellow: 230, green: 240, gray: 250, matCost: 1100, salePrice: 1053, deposit: 0, netProfit: -100 }); // cost +100
+    expect(planLeveling([nearGrayGreen, orangeProfit], query({ from: 224, to: 225 })).steps.map((s) => s.recipe.index)).toEqual([1]);
+    expect(planLeveling([nearGrayGreen, sameProfitOrange], query({ from: 224, to: 225 })).steps.map((s) => s.recipe.index)).toEqual([2]);
+    // Profitable recipes still beat break-even and net-loss recipes even when green.
+    expect(planLeveling([nearGrayGreen, breakEven, netLoss], query({ from: 224, to: 225 })).steps.map((s) => s.recipe.index)).toEqual([0]);
+    // Step totals stay honest expected totals (`1 / chance` = 50 crafts at 2% green).
+    const greenOnly = planLeveling([nearGrayGreen], query({ from: 224, to: 225 }));
+    expect(greenOnly.steps[0]!.crafts).toBeCloseTo(50, 9);
+    expect(greenOnly.steps[0]!.matCost).toBeCloseTo(50 * 500, 6);
+    expect(greenOnly.steps[0]!.resale).toBeCloseTo(50 * 1000, 6);
+    expect(greenOnly.steps[0]!.net).toBeCloseTo(50 * -500, 6);
+    // On the Leatherworking fixture 275–350, Devilsaur Gauntlets takes over at 320 instead of Living Leggings grinding to 2% green.
+    const highRange = plan({ from: 275, to: 350 });
+    expect(shape(highRange)).toEqual([
+      [
+        [275, 320, 15060],
+        [320, 350, 15063],
+      ],
+      [],
+    ]);
+  });
+
+  test("an exact score tie goes to the higher skill-up chance, then lower matCost, then the snapshot's own order", () => {
+    // `craft 0` is green at skill 10 (chance 0.5, cost 4 → 8 a point); `craft 1` is orange (chance 1, cost 8). Same score, fewer crafts: craft 1.
     const green = recipe(0, { req: 1, yellow: 4, green: 10, gray: 20, matCost: 4, netProfit: 91 });
     const orange = recipe(1, { yellow: 100, green: 120, gray: 140, matCost: 8, netProfit: 87 });
     const twin = recipe(2, { yellow: 100, green: 120, gray: 140, matCost: 8, netProfit: 87 });
     const p = planLeveling([green, orange, twin], query({ mode: "mat_cost", from: 10, to: 11 }));
     expect(p.steps.map((s) => s.recipe.index)).toEqual([1]);
     expect(planLeveling([twin, orange, green], query({ mode: "mat_cost", from: 10, to: 11 })).steps.map((s) => s.recipe.index)).toEqual([1]);
+    // Same score and chance in net mode: lower matCost wins over higher matCost even with a higher index.
+    const heavyMats = recipe(0, { yellow: 100, green: 120, gray: 140, matCost: 5000, salePrice: 6316, deposit: 0, netProfit: 1000 }); // floor(6316*0.95)=6000 → cost -1000
+    const lightMats = recipe(1, { yellow: 100, green: 120, gray: 140, matCost: 1000, salePrice: 2106, deposit: 0, netProfit: 1000 }); // floor(2106*0.95)=2000 → cost -1000
+    expect(planLeveling([heavyMats, lightMats], query({ from: 10, to: 11 })).steps.map((s) => s.recipe.index)).toEqual([1]);
+    // Profitable exact score tie with different chances: higher chance wins (orange -1000 × 1.0 beats yellow -2000 × 0.5).
+    const greenDoubleProfit = recipe(0, { req: 1, yellow: 4, green: 10, gray: 20, matCost: 1000, salePrice: 3158, deposit: 0, netProfit: 2000 }); // floor(3158*0.95)=3000 → score -2000*0.5=-1000
+    expect(planLeveling([greenDoubleProfit, lightMats], query({ from: 10, to: 11 })).steps.map((s) => s.recipe.index)).toEqual([1]);
     // A cheaper per-point price wins even when the per-craft price is higher.
     const cheap = recipe(3, { yellow: 10, green: 20, gray: 30, matCost: 3, netProfit: 92 }); // yellow at 10: chance 1 → 3 a point
     expect(planLeveling([orange, cheap], query({ mode: "mat_cost", from: 10, to: 11 })).steps.map((s) => [s.recipe.index, s.net])).toEqual([[3, 3]]);
@@ -410,11 +454,14 @@ describe("planLeveling: ties, cooldowns, and edge shapes", () => {
 
   test("every point of a step uses the same recipe, steps are consecutive and in skill order, and the totals add up", () => {
     const p = plan();
+    expect(p.steps.map((s) => [s.chanceStart, s.chanceEnd])).toEqual([
+      [1, 0.02],
+      [1, 1],
+      [1, 1],
+    ]);
     for (const [i, step] of p.steps.entries()) {
       expect(step.to).toBeGreaterThan(step.from);
       if (i > 0) expect(step.from).toBeGreaterThanOrEqual(p.steps[i - 1]!.to); // adjacent steps share a boundary
-      expect(step.chanceEnd).toBeCloseTo(skillUpChance(step.recipe.req, step.recipe.yellow, step.recipe.green, step.recipe.gray, step.to - 1)!, 12);
-      expect(step.chanceStart).toBeCloseTo(skillUpChance(step.recipe.req, step.recipe.yellow, step.recipe.green, step.recipe.gray, step.from)!, 12);
       expect(step.net).toBeCloseTo(step.matCost + step.deposit - step.resale, 6);
     }
     expect(p.totals.matCost).toBeCloseTo(p.steps.reduce((sum, s) => sum + s.matCost, 0), 6);

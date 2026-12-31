@@ -6,9 +6,6 @@ import { onRequest as middleware } from "../functions/_middleware";
 import { onRequest as methodNotAllowed, onRequestPost } from "../functions/api/market/mcp";
 import type { Env } from "../functions/_lib/auth";
 import { ORIGIN, ctx, testEnv } from "./ctx";
-import { catalogItems, type CraftsPayload } from "../src/types/ah";
-import { DEFAULT_LEVELING_QUERY, levelingRecipes, planLeveling, type LevelingQuery } from "../src/lib/leveling";
-import { formatMoney } from "../src/lib/money";
 
 /**
  * `POST /api/market/mcp` — the stateless Streamable-HTTP MCP endpoint — over the real `fixtures/` payloads
@@ -572,15 +569,9 @@ test("the market gate applies: public with PUBLIC_MARKET=true, otherwise 401 wit
  * `plan_leveling` is the site's Leveling planner over MCP: the same solver, the same fixtures, so the JSON is the
  * page's plan. Money is rounded to whole copper for the wire; quantities keep one decimal where they are expected.
  */
-const NAME_OF = new Map(catalogItems(catalogFixture as Parameters<typeof catalogItems>[0]).map((item) => [item.item_id, item.name] as const));
-const solve = (query: Partial<LevelingQuery> & { profession: string }) =>
-  planLeveling(levelingRecipes(craftsFixture as unknown as CraftsPayload, (id) => NAME_OF.get(id) ?? null), { ...DEFAULT_LEVELING_QUERY, ...query });
-const money = (copper: number) => formatMoney(Math.round(copper));
-
 describe("plan_leveling", () => {
   test("Leatherworking 1–300 net of resale: the solver's plan as JSON — steps, gaps, totals, the shopping list by source, the patterns", async () => {
     const plan = await data(live(), "plan_leveling", { profession: "leatherworking" });
-    const lw = solve({ profession: "Leatherworking" });
     expect(plan).toMatchObject({ generated_at: craftsFixture.generated_at, profession: "Leatherworking", from: 1, to: 300, mode: "net", skill_points_gained: 120, recipes_usable: 6, left_out: [] });
     expect(plan.steps.map((step: any) => [step.from, step.to, step.output_item_id, step.spell_id, step.name, step.icon_url])).toEqual([
       [100, 170, 15472, 19055, "Charger's Belt", null],
@@ -589,7 +580,6 @@ describe("plan_leveling", () => {
     ]);
     expect(plan.gaps).toEqual([{ from: 1, to: 100 }, { from: 170, to: 250 }]);
     // The first step in full: a BoP craft that does not sell (LOW demand) pays its full reagents, every figure in whole copper with a g/s/c twin.
-    const belt = lw.steps[0]!;
     expect(plan.steps[0]).toEqual({
       from: 100,
       to: 170,
@@ -603,15 +593,15 @@ describe("plan_leveling", () => {
       skill: { req: 100, yellow: 120, green: 145, gray: 170 },
       colors: ["orange", "yellow", "green"],
       skill_up_pct: { at_from: 100, at_last_point: 2 },
-      expected_crafts: Math.round(belt.crafts * 10) / 10,
-      mat_cost_copper: Math.round(belt.matCost),
-      mat_cost: money(belt.matCost),
+      expected_crafts: 245,
+      mat_cost_copper: 1225781,
+      mat_cost: "122g 57s 81c",
       resale_copper: 0,
       resale: "0c",
       deposit_copper: 0,
       deposit: "0c",
-      net_copper: Math.round(belt.net),
-      net: money(belt.net),
+      net_copper: 1225781,
+      net: "122g 57s 81c",
       boe: false,
       pattern_sources: ["trainer"],
       reagents: [
@@ -621,34 +611,53 @@ describe("plan_leveling", () => {
     });
     // A craft that sells credits its resale net of the cut, minus the deposit it forfeits.
     const leggings = plan.steps[2];
-    expect(leggings).toMatchObject({ spec: "Elemental Leatherworking", boe: true, pattern_sources: ["drop"], colors: ["orange"], skill_up_pct: { at_from: 100, at_last_point: 100 }, expected_crafts: 25 });
-    expect(leggings.resale_copper).toBe(25 * 1662500);
-    expect(leggings.deposit_copper).toBe(25 * 2728);
-    expect(leggings.net_copper).toBe(leggings.mat_cost_copper - leggings.resale_copper + leggings.deposit_copper);
-    expect(leggings.reagents).toEqual(lw.steps[2]!.recipe.reagents.map((reagent) => ({ item_id: reagent.itemId, name: reagent.name, qty: reagent.qty, unit_price_copper: reagent.unitPrice, unit_price: formatMoney(reagent.unitPrice), source: reagent.source })));
+    expect(leggings).toMatchObject({
+      spec: "Elemental Leatherworking",
+      boe: true,
+      pattern_sources: ["drop"],
+      colors: ["orange"],
+      skill_up_pct: { at_from: 100, at_last_point: 100 },
+      expected_crafts: 25,
+      mat_cost_copper: 32257200,
+      mat_cost: "3225g 72s",
+      resale_copper: 41562500,
+      resale: "4156g 25s",
+      deposit_copper: 68200,
+      deposit: "6g 82s",
+      net_copper: -9237100,
+      net: "-923g 71s",
+    });
+    expect(leggings.reagents).toEqual([
+      { item_id: 8170, name: "Rugged Leather", qty: 20, unit_price_copper: 2, unit_price: "2c", source: "ah" },
+      { item_id: 7078, name: "Essence of Water", qty: 6, unit_price_copper: 210000, unit_price: "21g 00s", source: "ah" },
+      { item_id: 15407, name: "Cured Rugged Hide", qty: 4, unit_price_copper: 5062, unit_price: "50s 62c", source: "subcraft" },
+      { item_id: 14341, name: "Rugged Thread", qty: 2, unit_price_copper: 5000, unit_price: "50s", source: "vendor" },
+    ]);
     expect(plan.totals).toEqual({
-      expected_crafts: Math.round(lw.totals.crafts * 10) / 10,
-      mat_cost_copper: Math.round(lw.totals.matCost),
+      expected_crafts: 295,
+      mat_cost_copper: 33609531,
       mat_cost: "3360g 95s 31c",
-      resale_copper: Math.round(lw.totals.resale),
+      resale_copper: 41710925,
       resale: "4171g 09s 25c",
-      deposit_copper: Math.round(lw.totals.deposit),
-      deposit: money(lw.totals.deposit),
-      net_copper: Math.round(lw.totals.net),
+      deposit_copper: 68200,
+      deposit: "6g 82s",
+      net_copper: -8033194,
       net: "-803g 31s 94c",
     });
-    expect(plan.totals.net_copper).toBe(plan.totals.mat_cost_copper - plan.totals.resale_copper + plan.totals.deposit_copper);
-    const line = (item: any) => ({ item_id: item.itemId, name: item.name, need: Math.ceil(item.qty - 1e-9), expected_qty: Math.round(item.qty * 10) / 10, unit_price_copper: item.unitPrice, unit_price: formatMoney(item.unitPrice), cost_copper: Math.round(item.cost), cost: money(item.cost), source: item.source });
-    expect(plan.shopping_list).toEqual({ ah: lw.shopping.ah.map(line), vendor: lw.shopping.vendor.map(line), subcraft: lw.shopping.subcraft.map(line) });
-    expect(plan.shopping_list.ah.map((item: any) => [item.name, item.need, item.unit_price])).toEqual([
-      ["Essence of Water", 150, "21g 00s"],
-      ["Rugged Hide", 25, "62c"],
-      ["Rugged Leather", 500, "2c"],
-      ["Thick Leather", 980, "1c"],
-    ]);
-    expect(plan.shopping_list.ah[0]).toEqual({ item_id: 7078, name: "Essence of Water", need: 150, expected_qty: 150, unit_price_copper: 210000, unit_price: "21g 00s", cost_copper: 31500000, cost: "3150g 00s", source: "ah" });
-    expect(plan.shopping_list.vendor.map((item: any) => [item.name, item.need])).toEqual([["Rugged Thread", 320]]);
-    expect(plan.shopping_list.subcraft.map((item: any) => [item.name, item.need, item.source])).toEqual([["Cured Rugged Hide", 100, "subcraft"]]);
+    expect(plan.shopping_list).toEqual({
+      ah: [
+        { item_id: 7078, name: "Essence of Water", need: 150, expected_qty: 150, unit_price_copper: 210000, unit_price: "21g 00s", cost_copper: 31500000, cost: "3150g 00s", source: "ah" },
+        { item_id: 8171, name: "Rugged Hide", need: 25, expected_qty: 25, unit_price_copper: 62, unit_price: "62c", cost_copper: 1550, cost: "15s 50c", source: "ah" },
+        { item_id: 8170, name: "Rugged Leather", need: 500, expected_qty: 500, unit_price_copper: 2, unit_price: "2c", cost_copper: 1000, cost: "10s", source: "ah" },
+        { item_id: 4304, name: "Thick Leather", need: 980, expected_qty: 979.8, unit_price_copper: 1, unit_price: "1c", cost_copper: 980, cost: "9s 80c", source: "ah" },
+      ],
+      vendor: [
+        { item_id: 14341, name: "Rugged Thread", need: 320, expected_qty: 320, unit_price_copper: 5000, unit_price: "50s", cost_copper: 1599801, cost: "159g 98s 01c", source: "vendor" },
+      ],
+      subcraft: [
+        { item_id: 15407, name: "Cured Rugged Hide", need: 100, expected_qty: 100, unit_price_copper: 5062, unit_price: "50s 62c", cost_copper: 506200, cost: "50g 62s", source: "subcraft" },
+      ],
+    });
     expect(plan.patterns_needed).toEqual([{ spell_id: 19067, output_item_id: 15060, name: "Living Leggings", pattern_id: null, sources: ["drop"], spec: "Elemental Leatherworking" }]);
     // The same plan under mat_cost: nothing is credited for resale, so the 1c leather conversion runs from 250 to 300.
     const mats = await data(live(), "plan_leveling", { profession: "Leatherworking", mode: "mat_cost" });
