@@ -10,17 +10,25 @@ import type { ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { boundInputText, parseBoundInput } from "../lib/columnFilters";
 import type { ActiveChip, BoundSpec, ColumnFilter, FilterValue, RangeFilter } from "../lib/columnFilters";
+import { CopyButton } from "../components/CopyButton";
+import { csvFilename, downloadCsv } from "../lib/export";
 import { formatDealPct } from "../lib/deals";
 import {
+  CRAFT_CSV_HEADER,
   CRAFT_MAT_SOURCE_LABEL,
+  CRAFT_REAGENT_CSV_HEADER,
   DEFAULT_CRAFTS_QUERY,
   DEFAULT_CRAFT_SORT_DIR,
   UNKNOWN,
   buildCraftRows,
+  craftAuctionatorLines,
   craftChips,
+  craftCsvRows,
   craftFilterState,
   craftItemRole,
   craftName,
+  craftReagentCsvRows,
+  craftShoppingListText,
   craftSourceLabel,
   craftsColumns,
   depthCap,
@@ -42,9 +50,10 @@ import {
   type CraftsQuery,
   type CraftSortKey,
 } from "../lib/crafts";
+import { DEFAULT_LEVELING_QUERY } from "../lib/leveling";
 import { catalogIconBaseUrl, fetchCatalog, fetchCrafts, formatCompactDeltaPct, formatRate, itemDisplayName, qualityClass } from "../lib/market";
 import { localWindow, timeZoneLabel } from "../lib/timing";
-import { craftsSearch, parseCraftsQuery } from "../lib/url";
+import { craftsSearch, levelingSearch, parseCraftsQuery } from "../lib/url";
 import { formatAge } from "../lib/useOps";
 import { colWidth } from "../lib/tablePrefs";
 import { generatedAtMs } from "../types/ah";
@@ -206,6 +215,8 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
           },
     [rows, query.item],
   );
+  // `/leveling` for the picked profession (the payload's first one when the board shows them all).
+  const levelingPath = `/leveling${levelingSearch({ ...DEFAULT_LEVELING_QUERY, profession: query.profession ?? meta.professions[0] ?? "" }, meta, meta.professions[0] ?? "")}`;
   const chips: ActiveChip[] = [...craftChips(query, meta), ...(itemLabel ? [{ filter: ITEM_CHIP, text: itemLabel }] : [])];
   const removeChip = (key: string) => (key === "item" ? update({ item: null }) : setColumnFilter(key, undefined));
   const clearColumnFilters = () => update({ search: "", columns: {}, profession: null, skillMin: null, skillMax: null, spec: null, source: null, item: null });
@@ -371,6 +382,19 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
       <div className="mkt-table-toolbar">
         <FilterChips chips={chips} onRemove={removeChip} onClearAll={clearColumnFilters} />
         <ColumnsPicker columns={columns} prefs={prefs} onToggle={toggle} onReset={reset} />
+        <span className="mkt-toolbar-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={shown.length === 0}
+            onClick={() => downloadCsv(csvFilename("crafts", query.profession ?? "all"), CRAFT_CSV_HEADER, craftCsvRows(shown))}
+          >
+            Download CSV ({shown.length.toLocaleString()})
+          </button>
+          <Link className="btn" to={levelingPath} title={query.profession ? `The cheapest skill-up path for ${query.profession}, with a shopping list` : "Open the Leveling planner"}>
+            Plan leveling →
+          </Link>
+        </span>
       </div>
 
       <section className="mkt-table-card" aria-label="Crafts">
@@ -578,7 +602,19 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
                     {isExpanded && (
                       <tr className="mkt-craft-detail" id={`craft-detail-${row.index}`}>
                         <td colSpan={visibleColumns.length}>
-                          <div className="mkt-tip mkt-tip-inline">{breakdown}</div>
+                          <div className="mkt-tip mkt-tip-inline">
+                            <div className="mkt-tip-export" aria-label={`Shopping list for ${name}`}>
+                              <span className="mkt-tip-export-label">Shopping list</span>
+                              <CopyButton label="Copy list" text={craftShoppingListText(row)} />
+                              {row.reagents.some((reagent) => reagent.source === "ah") && (
+                                <CopyButton label="Copy Auctionator searches" text={craftAuctionatorLines(row)} copiedLabel="Searches copied ✓" />
+                              )}
+                              <button type="button" className="btn" onClick={() => downloadCsv(csvFilename("craft", row.outputItemId), CRAFT_REAGENT_CSV_HEADER, craftReagentCsvRows(row))}>
+                                Download (CSV)
+                              </button>
+                            </div>
+                            {breakdown}
+                          </div>
                         </td>
                       </tr>
                     )}

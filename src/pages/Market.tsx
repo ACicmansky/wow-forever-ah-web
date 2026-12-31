@@ -25,10 +25,13 @@ import {
   hasColumnFilters,
   itemDisplayName,
   itemKind,
+  marketCsvRows,
+  MARKET_CSV_HEADER,
   presetById,
   qualityClass,
   resetCatalogFilters,
 } from "../lib/market";
+import { csvFilename, downloadCsv } from "../lib/export";
 import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, DemandSet } from "../lib/market";
 import { activeChips, withoutFilter } from "../lib/columnFilters";
 import type { FilterValue } from "../lib/columnFilters";
@@ -406,6 +409,17 @@ export function Market() {
       <div className="mkt-table-toolbar">
         <FilterChips chips={chips} onRemove={(key) => setColumnFilter(key, undefined)} onClearAll={clearColumnFilters} />
         <ColumnsPicker columns={MARKET_COLUMNS} prefs={prefs} onToggle={toggle} onReset={reset} />
+        <span className="mkt-toolbar-actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={filtered.length === 0}
+            title="Every filtered and sorted row, not just this page — money in whole copper"
+            onClick={() => downloadCsv(csvFilename("market"), MARKET_CSV_HEADER, marketCsvRows(filtered))}
+          >
+            Download CSV ({filtered.length.toLocaleString()})
+          </button>
+        </span>
       </div>
 
       <section className="mkt-table-card">

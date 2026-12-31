@@ -12,9 +12,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { catalogItems } from "../types/ah";
 import type { CraftsPayload } from "../types/ah";
 import { Router } from "../lib/router";
+import { CRAFT_CSV_HEADER, CRAFT_REAGENT_CSV_HEADER, buildCraftRows, craftReagentCsvRows, craftShoppingListText } from "../lib/crafts";
+import { downloadCsv } from "../lib/export";
 import { clearMarketCache } from "../lib/market";
 import { TABLE_PREFS_KEY } from "../lib/tablePrefs";
 import { Crafts, CraftsBoard } from "./Crafts";
+
+vi.mock("../lib/export", async (original) => ({ ...(await original<typeof import("../lib/export")>()), downloadCsv: vi.fn() }));
 
 const PAYLOAD = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/crafts.json"), "utf8")) as CraftsPayload;
 const CATALOG_JSON = readFileSync(resolve(process.cwd(), "fixtures/catalog.json"), "utf8");
@@ -95,6 +99,7 @@ beforeEach(() => {
   process.env.TZ = "UTC"; // fixed clock so the local sell-window labels are deterministic
   window.localStorage.clear();
   clearMarketCache();
+  vi.mocked(downloadCsv).mockReset();
 });
 afterEach(() => {
   delete process.env.TZ;
@@ -498,4 +503,53 @@ test("the page: loading, a 404 before the first export, any other failure, and a
   expect([...noCatalog.$$(".mkt-item-link")].map((a) => a.textContent)).toEqual(["Item #15060", "Item #15063", "Item #15872", "Item #12361", "Item #15407"]);
   expect(noCatalog.container.textContent).not.toContain("Could not load"); // a missing catalog is not an error: the board renders
   await noCatalog.unmount();
+});
+
+test("Download CSV carries the filtered rows; an expanded row carries its own shopping list (copy, Auctionator searches, CSV); Plan leveling names the profession", async () => {
+  const ui = await renderBoard("");
+  const button = ui.$<HTMLButtonElement>(".mkt-toolbar-actions button")!;
+  expect(button.textContent).toBe("Download CSV (5)");
+  await ui.click(button);
+  expect(downloadCsv).toHaveBeenCalledTimes(1);
+  const [filename, header, rows] = vi.mocked(downloadCsv).mock.calls[0]!;
+  expect(filename).toBe("crafts-all.csv");
+  expect(header).toEqual(CRAFT_CSV_HEADER);
+  expect(rows!.map((row) => row[2])).toEqual(ui.names());
+  expect(rows![0]).toHaveLength(25);
+
+  // The export row sits inside the expanded card, above the breakdown, and names its craft.
+  await ui.click(ui.row("Devilsaur Gauntlets").querySelector(".mkt-craft-expand")!);
+  const detail = ui.$("tr.mkt-craft-detail")!;
+  const bar = detail.querySelector(".mkt-tip-export")!;
+  expect(bar.getAttribute("aria-label")).toBe("Shopping list for Devilsaur Gauntlets");
+  expect(bar.querySelector(".mkt-tip-export-label")!.textContent).toBe("Shopping list");
+  expect([...bar.querySelectorAll("button")].map((b) => b.textContent!.trim())).toEqual(["Copy list", "Copy Auctionator searches", "Download (CSV)"]);
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  await ui.click(ui.button("Copy list"));
+  expect(writeText).toHaveBeenLastCalledWith(craftShoppingListText(buildCraftRows(PAYLOAD, CATALOG)[10]!));
+  expect(ui.button("Copied ✓")).not.toBeNull();
+  await ui.click(ui.button("Copy Auctionator searches"));
+  expect(writeText).toHaveBeenLastCalledWith('"Rugged Leather"\n"Ironweb Spider Silk"');
+  await ui.click(ui.button("Download (CSV)"));
+  expect(vi.mocked(downloadCsv).mock.calls[1]!.slice(0, 2)).toEqual(["craft-15063.csv", CRAFT_REAGENT_CSV_HEADER]);
+  expect(vi.mocked(downloadCsv).mock.calls[1]![2]).toEqual(craftReagentCsvRows(buildCraftRows(PAYLOAD, CATALOG)[10]!));
+  // Two cards open at once: each carries its own export row.
+  await ui.click(ui.row("Cured Rugged Hide").querySelector(".mkt-craft-expand")!);
+  expect(ui.$$("tr.mkt-craft-detail")).toHaveLength(2);
+  expect([...ui.$$("tr.mkt-craft-detail")[1]!.querySelectorAll(".mkt-tip-export button")].map((b) => b.textContent!.trim())).toEqual(["Copy list", "Copy Auctionator searches", "Download (CSV)"]);
+
+  // With no profession picked the link opens the planner's default plan (the bare URL); a picked one is named in it.
+  const plan = ui.$<HTMLAnchorElement>(".mkt-toolbar-actions a")!;
+  expect(plan.textContent).toBe("Plan leveling →");
+  expect(plan.getAttribute("href")).toBe("/leveling");
+  expect(plan.getAttribute("title")).toBe("Open the Leveling planner");
+  await ui.unmount();
+
+  const cooking = await renderBoard("?prof=Cooking");
+  expect(cooking.$<HTMLButtonElement>(".mkt-toolbar-actions button")!.disabled).toBe(true);
+  expect(cooking.$<HTMLButtonElement>(".mkt-toolbar-actions button")!.textContent).toBe("Download CSV (0)");
+  expect(cooking.$<HTMLAnchorElement>(".mkt-toolbar-actions a")!.getAttribute("href")).toBe("/leveling?prof=Cooking");
+  expect(cooking.$<HTMLAnchorElement>(".mkt-toolbar-actions a")!.getAttribute("title")).toBe("The cheapest skill-up path for Cooking, with a shopping list");
+  await cooking.unmount();
 });

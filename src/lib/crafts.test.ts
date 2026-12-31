@@ -8,8 +8,14 @@ import {
   ahCut,
   buildCraftRows,
   craftChips,
+  CRAFT_CSV_HEADER,
+  CRAFT_REAGENT_CSV_HEADER,
+  craftAuctionatorLines,
+  craftCsvRows,
   craftItemRole,
   craftName,
+  craftReagentCsvRows,
+  craftShoppingListText,
   craftSourceLabel,
   craftsColumns,
   craftsForItem,
@@ -422,5 +428,47 @@ describe("craftsForItem, reset, and the gates opener", () => {
     expect(resetCraftsFilters(query)).toEqual({ ...DEFAULT_CRAFTS_QUERY, sortBy: "name", sortDir: "desc" });
     expect(openCraftsGates(query)).toMatchObject({ demand: "all", profitableOnly: false, showBop: true, profession: "Leatherworking" });
     expect(run(openCraftsGates({ ...DEFAULT_CRAFTS_QUERY, item: 15472 }))).toEqual([15472]);
+  });
+});
+
+describe("CSV export and the single-craft shopping list", () => {
+  test("one row per recipe: ids, bands, sources, binding, money in whole copper, and the reagents with their source tags", () => {
+    expect(CRAFT_CSV_HEADER).toHaveLength(25);
+    expect(craftCsvRows([byOutput(15063), byOutput(117), byOutput(9375), byOutput(15472)])).toEqual([
+      [
+        19076, 15063, "Devilsaur Gauntlets", "Leatherworking", 290, 315, 340, 365, null, "drop", 15758, "BoE", 1, 153328, 425000, 2340, 248082, 161.8, "HIGH", 6.2, 2.3, 24, 19, 8.1,
+        "40 × Rugged Leather (AH), 4 × Cured Rugged Hide (Self-craft), 4 × Ironweb Spider Silk (AH), 1 × Rugged Thread (Vendor)",
+      ],
+      // An unsolved recipe: every figure empty, its reagent unpriced and nameless.
+      [18148, 117, "Tough Jerky", "Cooking", 1, 26, 51, 76, null, "trainer", null, "BoE", 1, null, null, null, null, null, null, null, null, null, null, null, "1 × Item #4316 (unpriced)"],
+      // The custom Forever recipe has no spell id (null, never -1), an unknown binding, and a deposit that was never known on a priced craft.
+      [null, 9375, "Item #9375", "Leatherworking", 285, 310, 335, 360, "Tribal Leatherworking", "quest", null, "Unverified", 1, 47148, 304807, "unknown", 242418, 514.2, "LOW", null, null, 96, null, null, "12 × Rugged Leather (AH), 2 × Cured Rugged Hide (Self-craft), 1 × Ironweb Spider Silk (AH), 1 × Rugged Thread (Vendor)"],
+      [19055, 15472, "Charger's Belt", "Leatherworking", 100, 120, 145, 170, null, "trainer", null, "BoP", 1, 5004, 151, 6, -4867, -97.3, "LOW", 2.7, 2.9, 15300, 20, 8.6, "4 × Thick Leather (AH), 1 × Rugged Thread (Vendor)"],
+    ]);
+    expect(craftCsvRows([])).toEqual([]);
+  });
+
+  test("the shopping list of one craft: one copy-ready line per reagent, Auctionator searches for the AH ones, and a reagent CSV", () => {
+    const devilsaur = byOutput(15063);
+    expect(craftShoppingListText(devilsaur).split("\n")).toEqual([
+      "Devilsaur Gauntlets — Leatherworking · 15g 33s 28c of reagents a craft",
+      "40 × Rugged Leather — AH",
+      "4 × Cured Rugged Hide — Self-craft",
+      "4 × Ironweb Spider Silk — AH",
+      "1 × Rugged Thread — Vendor",
+    ]);
+    expect(craftAuctionatorLines(devilsaur)).toBe('"Rugged Leather"\n"Ironweb Spider Silk"');
+    expect(craftReagentCsvRows(devilsaur)).toEqual([
+      [8170, "Rugged Leather", 40, 2, 80, "AH"],
+      [15407, "Cured Rugged Hide", 4, 5062, 20248, "Self-craft"],
+      [14227, "Ironweb Spider Silk", 4, 32000, 128000, "AH"],
+      [14341, "Rugged Thread", 1, 5000, 5000, "Vendor"],
+    ]);
+    expect(CRAFT_REAGENT_CSV_HEADER).toHaveLength(6);
+    // A craft that buys nothing off the AH has no Auctionator searches; an unsolved one lists its reagents as unpriced.
+    expect(craftAuctionatorLines({ ...devilsaur, reagents: devilsaur.reagents.filter((reagent) => reagent.source !== "ah") })).toBe("");
+    expect(craftShoppingListText(byOutput(117))).toBe("Tough Jerky — Cooking\n1 × Item #4316 — unpriced");
+    expect(craftReagentCsvRows(byOutput(117))).toEqual([[4316, "Item #4316", 1, null, null, null]]);
+    expect(craftShoppingListText({ ...devilsaur, reagents: [], profession: "" })).toBe("Devilsaur Gauntlets — recipe · 15g 33s 28c of reagents a craft\nNo reagents listed.");
   });
 });

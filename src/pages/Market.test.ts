@@ -10,8 +10,12 @@ import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Router } from "../lib/router";
+import { downloadCsv } from "../lib/export";
+import { MARKET_CSV_HEADER } from "../lib/market";
 import { PRIMARY_COL_MIN_WIDTH, TABLE_PREFS_KEY } from "../lib/tablePrefs";
 import { Market } from "./Market";
+
+vi.mock("../lib/export", async (original) => ({ ...(await original<typeof import("../lib/export")>()), downloadCsv: vi.fn() }));
 
 const CATALOG = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/catalog.json"), "utf8"));
 
@@ -39,6 +43,7 @@ async function renderMarket(search: string) {
 beforeEach(() => {
   process.env.TZ = "UTC";
   window.localStorage.clear();
+  vi.mocked(downloadCsv).mockReset();
 });
 afterEach(() => {
   delete process.env.TZ;
@@ -90,5 +95,32 @@ test("every Market row renders its Demand confidence badge", async () => {
   const ui = await renderMarket("?kind=all");
   const badges = [...ui.container.querySelectorAll<HTMLElement>("tbody tr td:last-child .mkt-dem")].map((el) => el.textContent); // every row, in sold/day order
   expect(badges).toEqual(["HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "MED", "HIGH", "HIGH", "HIGH", "LOW", "LOW", "LOW"]);
+  await ui.unmount();
+});
+
+test("Download CSV carries every filtered and sorted row — not just the page — in the table's own order, money in whole copper", async () => {
+  const ui = await renderMarket("?q=thorium");
+  const button = ui.container.querySelector<HTMLButtonElement>(".mkt-toolbar-actions button")!;
+  expect(button.textContent).toBe("Download CSV (2)");
+  await act(async () => button.click());
+  expect(downloadCsv).toHaveBeenCalledTimes(1);
+  const [filename, header, rows] = vi.mocked(downloadCsv).mock.calls[0]!;
+  expect(filename).toBe("market.csv");
+  expect(header).toEqual(MARKET_CSV_HEADER);
+  // The same rows, in the same order, as the helper builds them from the shown items.
+  const shown = [...ui.container.querySelectorAll("tbody tr")].map((row) => row.querySelector("td .mkt-item-link")!.textContent);
+  expect(shown).toHaveLength(2);
+  expect(rows!.map((row) => row[1])).toEqual(shown);
+  const first = rows![0]!;
+  expect(first.slice(0, 2)).toEqual([shown[0] === "Thorium Bar" ? 12359 : 12360, shown[0]]);
+  expect(first.slice(6, 10).every((cell) => Number.isInteger(cell))).toBe(true); // Low30, Min, 7d med, 24h med: whole copper, never a float
+
+  const empty = await renderMarket("?q=zzzz-nothing-matches-this");
+  const dead = empty.container.querySelector<HTMLButtonElement>(".mkt-toolbar-actions button")!;
+  expect(dead.textContent).toBe("Download CSV (0)");
+  expect(dead.disabled).toBe(true);
+  await act(async () => dead.click());
+  expect(downloadCsv).toHaveBeenCalledTimes(1);
+  await empty.unmount();
   await ui.unmount();
 });

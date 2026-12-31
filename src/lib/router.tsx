@@ -1,4 +1,4 @@
-/** Minimal History-API router: `/`, `/item/:id`, `/deals`, `/crafts`, `/alerts`, `/login` without a routing dependency. */
+/** Minimal History-API router: `/`, `/item/:id`, `/deals`, `/crafts`, `/leveling`, `/alerts`, `/login` without a routing dependency. */
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
 

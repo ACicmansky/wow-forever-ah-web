@@ -2057,6 +2057,123 @@ a.mkt-item-link:hover {
   text-decoration: underline;
 }
 
+/* CSV / copy buttons: the planner's summary line, the shopping list card, and the expanded craft row's export row */
+.mkt-lvl-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.mkt-lvl-actions .btn,
+.mkt-tip-export .btn {
+  padding: 0.22rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.mkt-tip-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.mkt-tip-export-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* A segmented control with many options (the planner's seven pattern sources) wraps on a narrow screen instead of widening its grid track */
+.mkt-seg-wrap {
+  flex-wrap: wrap;
+}
+
+/* The planner's steps table: plain (unsortable) headers need their own padding — the boards pad theirs through .mkt-th */
+.mkt-lvl-table th,
+.mkt-lvl-shopping-table th {
+  padding: 0.5rem;
+}
+
+.mkt-lvl-table .mkt-item-cell {
+  min-width: 0;
+}
+
+.mkt-lvl-skip {
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+  line-height: 1;
+  padding: 0.15rem 0.45rem 0.22rem;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.mkt-lvl-skip:hover,
+.mkt-lvl-skip:focus-visible {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.mkt-lvl-skip[aria-pressed="true"] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+
+/* The shopping list card: grouped table, copy buttons, and the selectable plain text */
+.mkt-lvl-shopping {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.mkt-lvl-shopping h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.mkt-lvl-shopping p {
+  margin: 0;
+}
+
+.mkt-lvl-shopping .mkt-table-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.mkt-lvl-group th {
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+  background: rgba(212, 165, 72, 0.06);
+}
+
+.mkt-lvl-text-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.mkt-lvl-text {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  resize: vertical;
+}
+
 @media (max-width: 640px) {
   .mkt-controls {
     padding: 0.7rem;
@@ -2125,4 +2242,25 @@ a.mkt-item-link:hover {
   .mkt-craftable-link {
     margin-left: 0;
   }
+
+  .mkt-lvl-actions {
+    margin-left: 0;
+  }
+}
+
+/* Export actions at the far right of a table's toolbar (Market, Crafts) */
+.mkt-toolbar-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mkt-toolbar-actions .btn {
+  padding: 0.28rem 0.6rem;
+  font-size: 0.78rem;
+}
+
+.mkt-toolbar-actions a.btn {
+  text-decoration: none;
 }

@@ -1,8 +1,8 @@
 /**
  * Shareable URL state: the Market's search, filters, per-column filters, sort, starred / preset view and page,
- * the Item Detail chart range, the Deals tab, and the whole `/crafts` board view all live in `location.search`,
- * so a copied URL reopens the same view. Defaults are omitted (the bare `/` is the default Market) and anything
- * invalid or unknown falls back to its default instead of failing.
+ * the Item Detail chart range, the Deals tab, the whole `/crafts` board view, and the `/leveling` planner's query
+ * all live in `location.search`, so a copied URL reopens the same view. Defaults are omitted (the bare `/` is the
+ * default Market) and anything invalid or unknown falls back to its default instead of failing.
  */
 import {
   CATALOG_QUALITIES,
@@ -25,6 +25,7 @@ import {
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
 import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
 import type { CraftsMeta, CraftsQuery } from "./crafts";
+import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, type LevelingQuery } from "./leveling";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -186,4 +187,50 @@ export function craftsSearch(query: CraftsQuery): string {
 /** `/crafts?item=<id>`: the Item Detail's Craftable badge lands on the recipes that craft or use the item. */
 export function craftsItemPath(itemId: number): string {
   return `/crafts?item=${itemId}`;
+}
+
+const LEVELING_KEYS = new Set(["prof", "from", "to", "mode", "src", "spec", "nobop", "cd", "skip"]);
+
+const uniqueList = (raw: string | null, allowed: readonly string[]): string[] =>
+  raw === null ? [] : raw.split(",").filter((value, i, all) => allowed.includes(value) && all.indexOf(value) === i);
+
+/**
+ * The `/leveling` planner's query encoded in a query string, or null when it carries no leveling key at all (the
+ * bare `/leveling`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a
+ * profession, specialization, or pattern source it does not list is ignored like any other junk value, and the
+ * profession falls back to `defaultProfession` (what the bare URL plans). The skill bounds are read as typed —
+ * the planner itself clamps them and runs low → high.
+ */
+export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProfession: string): LevelingQuery | null {
+  const params = new URLSearchParams(search);
+  if (![...params.keys()].some((key) => LEVELING_KEYS.has(key))) return null;
+  const picked = (raw: string | null, allowed: readonly string[]): string | null => (raw !== null && allowed.includes(raw) ? raw : null);
+  return {
+    profession: picked(params.get("prof"), meta.professions) ?? defaultProfession,
+    from: wholeNumber(params.get("from")) ?? DEFAULT_LEVELING_QUERY.from,
+    to: wholeNumber(params.get("to")) ?? DEFAULT_LEVELING_QUERY.to,
+    mode: one(params, "mode", LEVELING_MODES, DEFAULT_LEVELING_QUERY.mode),
+    sources: uniqueList(params.get("src"), meta.sources),
+    spec: picked(params.get("spec"), meta.specs),
+    excludeBop: params.get("nobop") === "1",
+    includeCooldowns: params.get("cd") === "1",
+    skip: [...new Set((params.get("skip") ?? "").split(",").filter((value) => /^\d+$/.test(value)).map(Number))],
+  };
+}
+
+/** The canonical `?…` for a `/leveling` query (empty string for the default plan); `parseLevelingQuery` reads it back. */
+export function levelingSearch(query: LevelingQuery, meta: CraftsMeta, defaultProfession: string): string {
+  const params = new URLSearchParams();
+  if (query.profession && query.profession !== defaultProfession) params.set("prof", query.profession);
+  if (query.from !== DEFAULT_LEVELING_QUERY.from) params.set("from", String(query.from));
+  if (query.to !== DEFAULT_LEVELING_QUERY.to) params.set("to", String(query.to));
+  if (query.mode !== DEFAULT_LEVELING_QUERY.mode) params.set("mode", query.mode);
+  // The allowed pattern sources in the payload's own order, whatever the order they were ticked in.
+  if (query.sources.length > 0) params.set("src", meta.sources.filter((source) => query.sources.includes(source)).join(","));
+  if (query.spec) params.set("spec", query.spec);
+  if (query.excludeBop) params.set("nobop", "1");
+  if (query.includeCooldowns) params.set("cd", "1");
+  if (query.skip.length > 0) params.set("skip", [...query.skip].sort((a, b) => a - b).join(","));
+  const text = params.toString();
+  return text ? `?${text}` : "";
 }

@@ -11,6 +11,8 @@ import type { CatalogItem, CraftEvalRow, CraftMatSource, CraftsPayload, DemandCo
 import { activeChips, allFilters, filterRows, isEncoded, sortRows, withoutFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState, FilterValue, SortDir, SortState } from "./columnFilters";
 import { DEMAND_RANK, itemDisplayName } from "./market";
+import { formatMoney } from "./money";
+import type { CsvCell } from "./export";
 
 /** The payload's "unknown" marker for every numeric field — never `null`, never a real zero. */
 export const UNKNOWN = -1;
@@ -441,4 +443,82 @@ export function filterCrafts(rows: readonly CraftRow[], query: CraftsQuery, meta
 /** `rows` sorted by a column (null last, ties keep the exporter's order) — the same array without a sort. */
 export function sortCrafts(rows: readonly CraftRow[], meta: CraftsMeta, sort: SortState | null): CraftRow[] {
   return sortRows(rows, craftsColumns(meta), sort);
+}
+
+// ---------------------------------------------------------------------------
+// CSV export and the single-craft shopping list
+// ---------------------------------------------------------------------------
+
+const csvKnown = (value: number): number | null => (value === UNKNOWN ? null : value);
+const csvRound1 = (value: number | null): number | null => (value === null ? null : Math.round(value * 10) / 10);
+const csvName = (item: { itemId: number; name: string | null }): string => item.name ?? `Item #${item.itemId}`;
+const reagentSourceLabel = (reagent: CraftReagent): string => (reagent.source ? CRAFT_MAT_SOURCE_LABEL[reagent.source] : "unpriced");
+
+/** Every table column plus the ids and skill bands a spreadsheet wants; money in whole copper. */
+export const CRAFT_CSV_HEADER: readonly string[] = [
+  "Spell ID", "Item ID", "Craft", "Profession", "Skill Req", "Yellow", "Green", "Gray", "Specialization", "Pattern Sources", "Pattern ID", "Binding",
+  "Output Qty", "Mat Cost (copper)", "Sale Price (copper)", "Deposit (copper)", "Net Profit (copper)", "Margin %", "Demand", "Sold/day", "DoS", "Depth Cap",
+  "Best Sell Hour (UTC)", "Best Sell % vs 7d", "Reagents",
+];
+
+/** One CSV row per recipe under `CRAFT_CSV_HEADER`: an unknown figure is an empty cell (an unknown deposit on a priced craft says so, as the board's `Deposit ?` does). */
+export function craftCsvRows(rows: readonly CraftRow[]): CsvCell[][] {
+  return rows.map(
+    (row): CsvCell[] => [
+      row.spellId === UNKNOWN ? null : row.spellId,
+      row.outputItemId || null,
+      craftName(row),
+      row.profession,
+      csvKnown(row.req),
+      csvKnown(row.yellow),
+      csvKnown(row.green),
+      csvKnown(row.gray),
+      row.spec || null,
+      row.sources.join(", ") || null,
+      row.patternId > 0 ? row.patternId : null,
+      row.boe === 1 ? "BoE" : row.boe === 0 ? "BoP" : "Unverified",
+      row.outputQty,
+      csvKnown(row.matCost),
+      row.salePrice > 0 ? row.salePrice : null,
+      netProfit(row) === null ? null : row.deposit === UNKNOWN ? "unknown" : row.deposit,
+      netProfit(row),
+      marginPct(row),
+      row.demand,
+      soldPerDay(row),
+      dosDays(row),
+      depthCap(row),
+      sellHour(row),
+      csvRound1(sellPct(row)),
+      row.reagents.map((reagent) => `${reagent.qty} × ${csvName(reagent)} (${reagentSourceLabel(reagent)})`).join(", "),
+    ],
+  );
+}
+
+/** One line per reagent of a single craft — its shopping list, copy-ready (per craft). */
+export function craftShoppingListText(row: CraftRow): string {
+  const title = `${craftName(row)} — ${row.profession || "recipe"}${row.matCost === UNKNOWN ? "" : ` · ${formatMoney(row.matCost)} of reagents a craft`}`;
+  if (row.reagents.length === 0) return `${title}\nNo reagents listed.`;
+  return [title, ...row.reagents.map((reagent) => `${reagent.qty} × ${csvName(reagent)} — ${reagentSourceLabel(reagent)}`)].join("\n");
+}
+
+/** One exact-name search per reagent bought off the AH — Auctionator's shopping-list import shape. */
+export function craftAuctionatorLines(row: CraftRow): string {
+  return row.reagents
+    .filter((reagent) => reagent.source === "ah")
+    .map((reagent) => `"${csvName(reagent).replace(/"/g, "")}"`)
+    .join("\n");
+}
+
+export const CRAFT_REAGENT_CSV_HEADER: readonly string[] = ["Item ID", "Reagent", "Qty", "Unit price (copper)", "Cost (copper)", "Source"];
+
+/** The reagents of one craft as CSV rows under `CRAFT_REAGENT_CSV_HEADER`. */
+export function craftReagentCsvRows(row: CraftRow): CsvCell[][] {
+  return row.reagents.map((reagent): CsvCell[] => [
+    reagent.itemId,
+    csvName(reagent),
+    reagent.qty,
+    csvKnown(reagent.unitPrice),
+    reagent.unitPrice === UNKNOWN ? null : reagent.qty * reagent.unitPrice,
+    reagent.source ? CRAFT_MAT_SOURCE_LABEL[reagent.source] : null,
+  ]);
 }
