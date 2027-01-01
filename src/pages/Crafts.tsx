@@ -152,7 +152,6 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
     () => ({ professions: payload.professions ?? [], specs: payload.specs ?? [], sources: payload.sources ?? [] }),
     [payload],
   );
-  const columns = useMemo(() => craftsColumns(meta), [meta]);
   const rows = useMemo(() => buildCraftRows(payload, catalog), [payload, catalog]);
   const specsOf = (profession: string): string[] => specsForProfession(payload, profession);
   // On mount the URL wins; the bare `/crafts` is the default view (a `spec=` the picked profession lacks is dropped).
@@ -227,7 +226,11 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
   const hasFilters = craftsSearch(resetCraftsFilters(query)) !== craftsSearch(query);
   const headerValues = craftFilterState(query);
   // Every profession shown keeps every specialization a filter; one picked offers only its own, or none.
-  const professionSpecs = query.profession === null ? meta.specs : specsOf(query.profession);
+  const professionSpecs = useMemo(
+    () => (query.profession === null ? meta.specs : specsForProfession(payload, query.profession)),
+    [payload, meta.specs, query.profession],
+  );
+  const columns = useMemo(() => craftsColumns({ ...meta, specs: professionSpecs }), [meta, professionSpecs]);
 
   // Hidden columns and custom widths live per table in the browser; a hidden column still filters (its chip stays above the table).
   const { prefs, toggle, resize, reset } = useTablePrefs("crafts");
@@ -330,7 +333,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
           />
 
           {professionSpecs.length > 0 && (
-            <select name="spec" className="mkt-select" aria-label="Specialization" value={query.spec ?? ""} onChange={(e) => update({ spec: e.target.value || null })}>
+            <select name="spec" className="mkt-select" aria-label="Specialization" value={query.spec ?? ""} onChange={(e) => setColumnFilter("spec", e.target.value ? [e.target.value] : [])}>
               <option value="">Any specialization</option>
               {professionSpecs.map((value) => (
                 <option key={value} value={value}>

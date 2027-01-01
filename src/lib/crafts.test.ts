@@ -289,6 +289,12 @@ describe("per-column header filters and sort", () => {
     expect(options("profession")).toEqual(["Alchemy", "Blacksmithing", "Cooking", "Enchanting", "Engineering", "First Aid", "Leatherworking", "Tailoring"]);
     expect(options("spec")).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith", "Goblin Engineer", "Gnomish Engineer"]);
     expect(options("source")).toEqual(["Vendor", "Drop", "Quest", "Trainer", "Favor", "Crafted", "Fishing"]);
+    const noSpecsCol = craftsColumns({ ...META, specs: [] }).find((c) => c.key === "spec")!;
+    expect(noSpecsCol.filters).toBeUndefined();
+    expect(noSpecsCol.sort).toBeTruthy();
+    const bsSpecFilter = craftsColumns({ ...META, specs: ["Armorsmith", "Weaponsmith"] }).find((c) => c.key === "spec")!.filters?.[0];
+    expect(bsSpecFilter?.type === "select" ? bsSpecFilter.options.map((o) => o.value) : null).toEqual(["Armorsmith", "Weaponsmith"]);
+    expect(output(filterCrafts(ROWS, { ...DEFAULT_CRAFTS_QUERY, spec: "Elemental Leatherworking" }, { ...META, specs: [] }, 12))).toEqual([15060]);
   });
 
   test("money, percent, counts, depth and the sell window narrow on top of the gates", () => {
@@ -343,6 +349,12 @@ describe("per-column header filters and sort", () => {
     expect(setCraftFilter({ ...q, spec: "Tribal Leatherworking" }, "spec", ["Elemental Leatherworking", "Tribal Leatherworking"]).spec).toBe("Elemental Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", ["Elemental Leatherworking"]).spec).toBe("Elemental Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", []).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Alchemy" }, "spec", ["Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing", spec: "Armorsmith" }, "spec", ["Armorsmith", "Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Armorsmith"], specsOf).spec).toBe("Armorsmith");
+    expect(setCraftFilter(q, "spec", ["Goblin Engineer"], specsOf).spec).toBe("Goblin Engineer");
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Goblin Engineer"]).spec).toBe("Goblin Engineer");
     expect(setCraftFilter(q, "source", ["drop"]).source).toBe("drop");
     expect(setCraftFilter({ ...q, source: "drop" }, "source", ["drop", "quest"]).source).toBe("quest");
     expect(setCraftFilter({ ...q, source: "quest" }, "source", ["drop", "quest"]).source).toBe("drop");

@@ -307,30 +307,46 @@ test("the controls write the URL: demand bar, profession, skill interval, specia
   await ui.unmount();
 });
 
-test("the Specialization dropdown is scoped to the picked profession — all of them with every profession shown, none for a profession without — and a spec the new profession lacks is cleared on either control", async () => {
+test("the Specialization dropdown and Spec header funnel are scoped to the picked profession — all of them with every profession shown, none for a profession without — and a spec the new profession lacks is cleared on either control", async () => {
   const options = (ui: Awaited<ReturnType<typeof renderBoard>>) => [...ui.$$('select[aria-label="Specialization"] option')].map((o) => o.textContent);
-  // Every profession shown: every specialization is a meaningful filter.
+  const specFunnelOptions = async (ui: Awaited<ReturnType<typeof renderBoard>>) => {
+    await ui.click(ui.$('button[aria-label="Filter Spec"]')!);
+    const labels = [...document.querySelectorAll<HTMLInputElement>('[role=dialog] input[name="filter-spec"]')].map((box) => box.parentElement!.textContent);
+    await ui.click(ui.$('button[aria-label="Filter Spec"]')!);
+    return labels;
+  };
+  // Every profession shown: every specialization is a meaningful filter in both the dropdown and the Spec header funnel.
   const all = await renderBoard("");
   expect(options(all)).toEqual(["Any specialization", "Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith", "Goblin Engineer", "Gnomish Engineer"]);
-  // Alchemy has none: no dropdown, and a `?spec=` beside it is dropped and the URL rewritten.
+  expect(await specFunnelOptions(all)).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith", "Goblin Engineer", "Gnomish Engineer"]);
+  // Alchemy has none: no dropdown and no Spec header funnel, and a `?spec=` beside it is dropped and the URL rewritten.
   await all.type(all.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Alchemy");
   expect(all.$('select[aria-label="Specialization"]')).toBeNull();
+  expect(all.$('button[aria-label="Filter Spec"]')).toBeNull();
+  expect(all.$$("thead button.mkt-filter-btn")).toHaveLength(12);
   expect(all.url()).toBe("/crafts?prof=Alchemy");
   await all.unmount();
   const stale = await renderBoard("?prof=Alchemy&spec=Elemental+Leatherworking");
   expect(stale.url()).toBe("/crafts?prof=Alchemy");
   expect(stale.$('select[aria-label="Specialization"]')).toBeNull();
+  expect(stale.$('button[aria-label="Filter Spec"]')).toBeNull();
   await stale.unmount();
 
-  // Blacksmithing: its five, nothing of the other professions'; Leatherworking's own three.
+  // Blacksmithing: its five in both controls, nothing of the other professions'; Leatherworking's own three.
   const bs = await renderBoard("?prof=Blacksmithing");
   expect(options(bs)).toEqual(["Any specialization", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
-  await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!, "Master Hammersmith");
+  expect(await specFunnelOptions(bs)).toEqual(["Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
+  await bs.click(bs.$('button[aria-label="Filter Spec"]')!);
+  const bsBoxes = [...document.querySelectorAll<HTMLInputElement>('[role=dialog] input[name="filter-spec"]')];
+  await bs.click(bsBoxes[4]!); // Master Hammersmith via the column funnel
   expect(bs.url()).toBe("/crafts?prof=Blacksmithing&spec=Master+Hammersmith");
+  expect(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("Master Hammersmith");
   expect(bs.chips()).toEqual(["Profession:Blacksmithing×", "Specialization:Master Hammersmith×"]);
-  // Leatherworking does not have it: the select clears the spec with the profession.
+  await bs.click(bs.$('button[aria-label="Filter Spec"]')!); // close popover
+  // Leatherworking does not have it: the select clears the spec with the profession and scopes the Spec funnel.
   await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Leatherworking");
   expect(options(bs)).toEqual(["Any specialization", "Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking"]);
+  expect(await specFunnelOptions(bs)).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking"]);
   expect(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("");
   expect(bs.url()).toBe("/crafts?prof=Leatherworking");
   // A Leatherworking spec filters Leatherworking; switching back to every profession keeps it, since it still narrows.
@@ -338,6 +354,7 @@ test("the Specialization dropdown is scoped to the picked profession — all of 
   expect(bs.names()).toEqual(["Living Leggings"]);
   await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "");
   expect(options(bs)).toHaveLength(11);
+  expect(await specFunnelOptions(bs)).toHaveLength(10);
   expect(bs.url()).toBe("/crafts?spec=Elemental+Leatherworking");
   expect(bs.names()).toEqual(["Living Leggings"]);
   // The header funnel writes the same filter: Blacksmithing has no Elemental Leatherworking, so the spec goes there too.
@@ -348,6 +365,8 @@ test("the Specialization dropdown is scoped to the picked profession — all of 
   expect(bs.url()).toBe("/crafts?prof=Blacksmithing");
   expect(options(bs)).toEqual(["Any specialization", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
   expect(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("");
+  await bs.click(bs.$('button[aria-label="Filter Profession"]')!); // close popover
+  expect(await specFunnelOptions(bs)).toEqual(["Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
   await bs.unmount();
 });
 
@@ -455,7 +474,8 @@ test("skill popover rejects negative bounds; unknown bands on a learnable skill-
 test("zero rows keep the headers mounted and explain themselves; an item focus names what it crafts and uses, with a removable chip", async () => {
   const ui = await renderBoard("?prof=Tailoring");
   expect(ui.$$("thead th")).toHaveLength(15);
-  expect(ui.$$("thead button.mkt-filter-btn")).toHaveLength(13);
+  expect(ui.$$("thead button.mkt-filter-btn")).toHaveLength(12); // Tailoring has no specializations, so Spec has no funnel
+  expect(ui.$('button[aria-label="Filter Spec"]')).toBeNull();
   expect(ui.$$("tbody tr")).toHaveLength(1);
   expect(ui.$("tbody")!.textContent).toContain("No crafts match your current search and filters.");
   expect(ui.$("tbody")!.textContent).toContain("1 recipe is hidden by the demand / profit / BoP gates."); // its one recipe cannot price, so it is never profitable

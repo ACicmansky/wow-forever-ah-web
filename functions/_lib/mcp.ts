@@ -315,12 +315,31 @@ function foldMatch(table: readonly string[], wanted: string): string | undefined
   const needle = wanted.trim().toLowerCase();
   return table.find((entry) => typeof entry === "string" && entry.toLowerCase() === needle);
 }
-/** The failure for a known `spec` that is not `profession`'s (it would otherwise narrow nothing), or null when it fits. */
-function wrongProfessionSpec(crafts: CraftsPayload, profession: string, spec: string | undefined): CallToolResult | null {
-  if (spec === undefined) return null;
+/**
+ * Resolves an optional `spec` argument (ignoring case) against the payload's specs, scoped to `profession` when one
+ * is given so every failure lists only specializations accepted for that request.
+ */
+function resolveSpec(
+  crafts: CraftsPayload,
+  wanted: string | undefined,
+  profession?: string,
+): { ok: true; spec: string | undefined } | { ok: false; error: CallToolResult } {
+  if (wanted === undefined) return { ok: true, spec: undefined };
+  if (profession === undefined) {
+    const spec = foldMatch(crafts.specs, wanted);
+    return spec !== undefined
+      ? { ok: true, spec }
+      : { ok: false, error: fail(`Unknown spec "${wanted}". Available: ${crafts.specs.join(", ") || "none"}.`) };
+  }
   const own = specsForProfession(crafts, profession);
-  if (own.includes(spec)) return null;
-  return fail(`Spec "${spec}" is not one of ${profession}'s specializations. ${own.length > 0 ? `Available: ${own.join(", ")}.` : `${profession} has none.`}`);
+  const spec = foldMatch(own, wanted);
+  if (spec !== undefined) return { ok: true, spec };
+  const other = foldMatch(crafts.specs, wanted);
+  const hint = own.length > 0 ? `Available: ${own.join(", ")}.` : `${profession} has none.`;
+  return {
+    ok: false,
+    error: fail(other === undefined ? `Unknown spec "${wanted}". ${hint}` : `Spec "${other}" is not one of ${profession}'s specializations. ${hint}`),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -508,14 +527,9 @@ async function topCrafts(args: TopCraftsArgs, kv: KV): Promise<CallToolResult> {
   if (args.profession !== undefined && profession === undefined) {
     return fail(`Unknown profession "${args.profession}". Available: ${crafts.professions.join(", ") || "none"}.`);
   }
-  const spec = args.spec === undefined ? undefined : foldMatch(crafts.specs, args.spec);
-  if (args.spec !== undefined && spec === undefined) {
-    return fail(`Unknown spec "${args.spec}". Available: ${crafts.specs.join(", ") || "none"}.`);
-  }
-  if (profession !== undefined) {
-    const wrongSpec = wrongProfessionSpec(crafts, profession, spec);
-    if (wrongSpec) return wrongSpec;
-  }
+  const resolvedSpec = resolveSpec(crafts, args.spec, profession);
+  if (!resolvedSpec.ok) return resolvedSpec.error;
+  const { spec } = resolvedSpec;
   const matches: number[] = [];
   crafts.recipes.forEach((recipe, i) => {
     const ev = crafts.eval[i] ?? NO_EVAL;
@@ -687,10 +701,9 @@ async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolRes
   // A pick must name a table entry (ignoring case); an unknown one is a usage error, so the options are listed back.
   const profession = foldMatch(crafts.professions, args.profession);
   if (profession === undefined) return fail(`Unknown profession "${args.profession}". Available: ${crafts.professions.join(", ") || "none"}.`);
-  const spec = args.spec === undefined ? undefined : foldMatch(crafts.specs, args.spec);
-  if (args.spec !== undefined && spec === undefined) return fail(`Unknown spec "${args.spec}". Available: ${crafts.specs.join(", ") || "none"}.`);
-  const wrongSpec = wrongProfessionSpec(crafts, profession, spec);
-  if (wrongSpec) return wrongSpec;
+  const resolvedSpec = resolveSpec(crafts, args.spec, profession);
+  if (!resolvedSpec.ok) return resolvedSpec.error;
+  const { spec } = resolvedSpec;
   const sourceTable = crafts.sources ?? [];
   const sources: string[] = [];
   for (const wanted of args.sources ?? []) {

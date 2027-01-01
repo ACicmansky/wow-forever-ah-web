@@ -469,6 +469,8 @@ test("top_crafts gates: BoP hidden by default, deposit -1 is unknown (null), HIG
 test("top_crafts: an unknown profession or spec is an isError listing the board's own options", async () => {
   expect(await failure(live(), "top_crafts", { profession: "Jewelcrafting" })).toBe('Unknown profession "Jewelcrafting". Available: Alchemy, Blacksmithing, Cooking, Enchanting, Engineering, First Aid, Leatherworking, Tailoring.');
   expect(await failure(live(), "top_crafts", { spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking, Dragonscale Leatherworking, Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith, Goblin Engineer, Gnomish Engineer.');
+  expect(await failure(live(), "top_crafts", { profession: "Blacksmithing", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
+  expect(await failure(live(), "top_crafts", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Alchemy has none.');
   // A known spec of another profession is refused with that profession's own, instead of narrowing nothing.
   expect(await failure(live(), "top_crafts", { profession: "Blacksmithing", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Blacksmithing\'s specializations. Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
   expect(await failure(live(), "top_crafts", { profession: "Alchemy", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Alchemy\'s specializations. Alchemy has none.');
@@ -760,7 +762,8 @@ describe("plan_leveling", () => {
 
   test("an unknown profession, spec, or pattern source is an isError listing the board's own options", async () => {
     expect(await failure(live(), "plan_leveling", { profession: "Jewelcrafting" })).toBe('Unknown profession "Jewelcrafting". Available: Alchemy, Blacksmithing, Cooking, Enchanting, Engineering, First Aid, Leatherworking, Tailoring.');
-    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking, Dragonscale Leatherworking, Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith, Goblin Engineer, Gnomish Engineer.');
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Alchemy has none.');
+    expect(await failure(live(), "plan_leveling", { profession: "Blacksmithing", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
     expect(await failure(live(), "plan_leveling", { profession: "Alchemy", sources: ["npc"] })).toBe('Unknown pattern source "npc". Available: vendor, drop, quest, trainer, favor, craft, fish.');
   });
 

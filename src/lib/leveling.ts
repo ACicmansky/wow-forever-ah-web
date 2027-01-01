@@ -49,6 +49,11 @@ export function specsForProfession(payload: Pick<CraftsPayload, "recipes" | "pro
   return (payload.specs ?? []).filter((_, i) => named.has(i));
 }
 
+/** `spec` when it is one of `profession`'s specializations; any profession (null) keeps any, and so does a caller without `specsOf`. */
+export function scopedSpec(spec: string | null, profession: string | null, specsOf?: (profession: string) => readonly string[]): string | null {
+  return spec === null || profession === null || specsOf === undefined || specsOf(profession).includes(spec) ? spec : null;
+}
+
 export type LevelingMode = "net" | "mat_cost";
 export const LEVELING_MODES: readonly LevelingMode[] = ["net", "mat_cost"];
 export type SkillColor = "orange" | "yellow" | "green" | "gray";

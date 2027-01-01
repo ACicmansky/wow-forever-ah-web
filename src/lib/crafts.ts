@@ -10,7 +10,7 @@
 import type { CatalogItem, CraftEvalRow, CraftMatSource, CraftsPayload, DemandConfidence } from "../types/ah";
 import { activeChips, allFilters, filterRows, isEncoded, sortRows, withoutFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState, FilterValue, SortDir, SortState } from "./columnFilters";
-import { grossSale as netSale, patternSources, skillColor } from "./leveling";
+import { grossSale as netSale, patternSources, scopedSpec, skillColor } from "./leveling";
 import { DEMAND_RANK, itemDisplayName } from "./market";
 import { formatMoney } from "./money";
 import type { CsvCell } from "./export";
@@ -337,7 +337,13 @@ export function craftsColumns(meta: CraftsMeta): readonly Column<CraftRow, Craft
       sort: of(sellPct, true),
       filters: [{ key: "sell", label: "Best Sell", type: "timing", hour: sellHour, pct: sellPct }],
     },
-    { key: "spec", label: "Spec", hint: "The specialization the recipe needs, if any.", sort: of((row) => row.spec || null), filters: [{ key: "spec", label: "Specialization", type: "select", options: meta.specs.map((value) => ({ value, label: value })), value: (row) => row.spec || null }] },
+    {
+      key: "spec",
+      label: "Spec",
+      hint: "The specialization the recipe needs, if any.",
+      sort: of((row) => row.spec || null),
+      filters: meta.specs.length > 0 ? [{ key: "spec", label: "Specialization", type: "select", options: meta.specs.map((value) => ({ value, label: value })), value: (row) => row.spec || null }] : undefined,
+    },
     { key: "source", label: "Source", hint: "Where the pattern comes from: a vendor, a drop, a quest, the trainer, faction favor, crafted, or fishing. A pattern can have several — the filter keeps any that include the pick.", sort: of((row) => row.sources.join(", ") || null), filters: [{ key: "source", label: "Pattern source", type: "select", options: options(meta.sources), value: (row) => row.sources[0] ?? null }] },
     { key: "reagents", label: "Reagents", hint: "Each reagent's quantity × unit price, tagged AH, Vendor, or Self-craft. Hover for the full breakdown, or expand the row.", numeric: true, sort: of((row) => row.reagents.length, true) },
   ];
@@ -381,10 +387,10 @@ export function setCraftFilter(query: CraftsQuery, key: string, value: FilterVal
       return { ...query, search: typeof value === "string" ? value : "" };
     case "profession": {
       const profession = replace(query.profession, value);
-      return { ...query, profession, spec: profession !== null && specsOf !== undefined && query.spec !== null && !specsOf(profession).includes(query.spec) ? null : query.spec };
+      return { ...query, profession, spec: scopedSpec(query.spec, profession, specsOf) };
     }
     case "spec":
-      return { ...query, spec: replace(query.spec, value) };
+      return { ...query, spec: scopedSpec(replace(query.spec, value), query.profession, specsOf) };
     case "source":
       return { ...query, source: replace(query.source, value) };
     case "skill": {
@@ -423,6 +429,7 @@ export function filterCrafts(rows: readonly CraftRow[], query: CraftsQuery, meta
     const net = netProfit(row);
     if (query.profitableOnly && (net === null || net <= 0)) return false;
     if (query.item !== null && craftItemRole(row, query.item) === null) return false;
+    if (query.spec && row.spec !== query.spec) return false;
     // A pattern can have several sources; the select engine matches one value, so the pick is applied here.
     if (query.source !== null && !row.sources.includes(query.source)) return false;
     if (raw.length > 0) {
@@ -433,8 +440,7 @@ export function filterCrafts(rows: readonly CraftRow[], query: CraftsQuery, meta
     }
     return true;
   });
-  // `search` and `source` are applied above (reagent names; any-of-several sources); every other header filter runs here.
-  return filterRows(gated, craftsColumns(meta), { ...craftFilterState(query), search: undefined, source: undefined }, { nowUtcHour });
+  return filterRows(gated, craftsColumns(meta), { ...craftFilterState(query), search: undefined, spec: undefined, source: undefined }, { nowUtcHour });
 }
 
 /** `rows` sorted by a column (null last, ties keep the exporter's order) — the same array without a sort. */

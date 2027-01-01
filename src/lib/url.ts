@@ -25,7 +25,7 @@ import {
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
 import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
 import type { CraftsMeta, CraftsQuery } from "./crafts";
-import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, type LevelingQuery } from "./leveling";
+import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, scopedSpec, type LevelingQuery } from "./leveling";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -136,10 +136,6 @@ const positive = (raw: string | null): number | null => {
   const value = wholeNumber(raw);
   return value !== null && value > 0 ? value : null;
 };
-
-/** `spec` when it is one of `profession`'s specializations; any profession (null) keeps any, and so does a caller without `specsOf`. */
-const scopedSpec = (spec: string | null, profession: string | null, specsOf: ((profession: string) => readonly string[]) | undefined): string | null =>
-  spec === null || profession === null || specsOf === undefined || specsOf(profession).includes(spec) ? spec : null;
 
 /**
  * The `/crafts` board's state encoded in a query string, or null when it carries no crafts key at all (the bare
