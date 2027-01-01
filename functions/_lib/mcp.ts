@@ -10,7 +10,7 @@ import type { CatalogPayload, CraftEvalRow, CraftsPayload, DealsPayload, DemandC
 import { formatMoney } from "../../src/lib/money";
 import { DEFAULT_ICON_BASE_URL, resolveIconUrl } from "../../src/lib/icons";
 import { describeVerdict, verdictFor, verdictPct, type Verdict } from "../../src/lib/verdict";
-import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, MAX_SKILL_POINT, levelingRecipes, needOf, planLeveling as solveLeveling, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
+import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, MAX_SKILL_POINT, levelingRecipes, needOf, planLeveling as solveLeveling, specsForProfession, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
 
 export type Json = Record<string, unknown>;
 type CatalogRow = unknown[];
@@ -315,6 +315,13 @@ function foldMatch(table: readonly string[], wanted: string): string | undefined
   const needle = wanted.trim().toLowerCase();
   return table.find((entry) => typeof entry === "string" && entry.toLowerCase() === needle);
 }
+/** The failure for a known `spec` that is not `profession`'s (it would otherwise narrow nothing), or null when it fits. */
+function wrongProfessionSpec(crafts: CraftsPayload, profession: string, spec: string | undefined): CallToolResult | null {
+  if (spec === undefined) return null;
+  const own = specsForProfession(crafts, profession);
+  if (own.includes(spec)) return null;
+  return fail(`Spec "${spec}" is not one of ${profession}'s specializations. ${own.length > 0 ? `Available: ${own.join(", ")}.` : `${profession} has none.`}`);
+}
 
 // ---------------------------------------------------------------------------
 // search_items
@@ -505,6 +512,10 @@ async function topCrafts(args: TopCraftsArgs, kv: KV): Promise<CallToolResult> {
   if (args.spec !== undefined && spec === undefined) {
     return fail(`Unknown spec "${args.spec}". Available: ${crafts.specs.join(", ") || "none"}.`);
   }
+  if (profession !== undefined) {
+    const wrongSpec = wrongProfessionSpec(crafts, profession, spec);
+    if (wrongSpec) return wrongSpec;
+  }
   const matches: number[] = [];
   crafts.recipes.forEach((recipe, i) => {
     const ev = crafts.eval[i] ?? NO_EVAL;
@@ -678,6 +689,8 @@ async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolRes
   if (profession === undefined) return fail(`Unknown profession "${args.profession}". Available: ${crafts.professions.join(", ") || "none"}.`);
   const spec = args.spec === undefined ? undefined : foldMatch(crafts.specs, args.spec);
   if (args.spec !== undefined && spec === undefined) return fail(`Unknown spec "${args.spec}". Available: ${crafts.specs.join(", ") || "none"}.`);
+  const wrongSpec = wrongProfessionSpec(crafts, profession, spec);
+  if (wrongSpec) return wrongSpec;
   const sourceTable = crafts.sources ?? [];
   const sources: string[] = [];
   for (const wanted of args.sources ?? []) {

@@ -50,7 +50,7 @@ import {
   type CraftsQuery,
   type CraftSortKey,
 } from "../lib/crafts";
-import { DEFAULT_LEVELING_QUERY } from "../lib/leveling";
+import { DEFAULT_LEVELING_QUERY, specsForProfession } from "../lib/leveling";
 import { catalogIconBaseUrl, fetchCatalog, fetchCrafts, formatCompactDeltaPct, formatRate, itemDisplayName, qualityClass } from "../lib/market";
 import { localWindow, timeZoneLabel } from "../lib/timing";
 import { craftsSearch, levelingSearch, parseCraftsQuery } from "../lib/url";
@@ -154,8 +154,9 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
   );
   const columns = useMemo(() => craftsColumns(meta), [meta]);
   const rows = useMemo(() => buildCraftRows(payload, catalog), [payload, catalog]);
-  // On mount the URL wins; the bare `/crafts` is the default view.
-  const [initial] = useState(() => parseCraftsQuery(search, meta) ?? { ...DEFAULT_CRAFTS_QUERY });
+  const specsOf = (profession: string): string[] => specsForProfession(payload, profession);
+  // On mount the URL wins; the bare `/crafts` is the default view (a `spec=` the picked profession lacks is dropped).
+  const [initial] = useState(() => parseCraftsQuery(search, meta, specsOf) ?? { ...DEFAULT_CRAFTS_QUERY });
   const [query, setQuery] = useState<CraftsQuery>(initial);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   // The 24 possible windows on the viewer's clock; the zone does not change while the page is open.
@@ -172,7 +173,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
     const searchChanged = lastSearch.current !== search;
     lastSearch.current = search;
     if (searchChanged) {
-      const target = parseCraftsQuery(search, meta) ?? { ...DEFAULT_CRAFTS_QUERY };
+      const target = parseCraftsQuery(search, meta, specsOf) ?? { ...DEFAULT_CRAFTS_QUERY };
       if (craftsSearch(target) !== craftsSearch(query)) {
         setQuery(target);
         return;
@@ -198,7 +199,8 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
 
   const update = (patch: Partial<CraftsQuery> | ((prev: CraftsQuery) => Partial<CraftsQuery>)) =>
     setQuery((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));
-  const setColumnFilter = (key: string, value: FilterValue | undefined) => update((prev) => setCraftFilter(prev, key, value));
+  // Picking another profession drops a specialization it does not have, on either control.
+  const setColumnFilter = (key: string, value: FilterValue | undefined) => update((prev) => setCraftFilter(prev, key, value, specsOf));
   const toggleSort = (key: CraftSortKey) =>
     update((prev) => ({ sortBy: key, sortDir: prev.sortBy === key ? (prev.sortDir === "asc" ? "desc" : "asc") : DEFAULT_CRAFT_SORT_DIR[key] }));
 
@@ -224,6 +226,8 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
   const profitBounds: RangeFilter = (query.columns.profit as RangeFilter | undefined) ?? { min: null, max: null };
   const hasFilters = craftsSearch(resetCraftsFilters(query)) !== craftsSearch(query);
   const headerValues = craftFilterState(query);
+  // Every profession shown keeps every specialization a filter; one picked offers only its own, or none.
+  const professionSpecs = query.profession === null ? meta.specs : specsOf(query.profession);
 
   // Hidden columns and custom widths live per table in the browser; a hidden column still filters (its chip stays above the table).
   const { prefs, toggle, resize, reset } = useTablePrefs("crafts");
@@ -301,7 +305,7 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
             ))}
           </div>
 
-          <select name="prof" className="mkt-select" aria-label="Profession" value={query.profession ?? ""} onChange={(e) => update({ profession: e.target.value || null })}>
+          <select name="prof" className="mkt-select" aria-label="Profession" value={query.profession ?? ""} onChange={(e) => update((prev) => setCraftFilter(prev, "profession", e.target.value ? [e.target.value] : [], specsOf))}>
             <option value="">All professions</option>
             {meta.professions.map((value) => (
               <option key={value} value={value}>
@@ -325,10 +329,10 @@ export function CraftsBoard({ payload, catalog, iconBaseUrl, now = Date.now() }:
             onCommit={(min) => setColumnFilter("profit", min === null && profitBounds.max === null ? undefined : { min, max: profitBounds.max })}
           />
 
-          {meta.specs.length > 0 && (
+          {professionSpecs.length > 0 && (
             <select name="spec" className="mkt-select" aria-label="Specialization" value={query.spec ?? ""} onChange={(e) => update({ spec: e.target.value || null })}>
               <option value="">Any specialization</option>
-              {meta.specs.map((value) => (
+              {professionSpecs.map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>

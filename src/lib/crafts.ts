@@ -10,7 +10,7 @@
 import type { CatalogItem, CraftEvalRow, CraftMatSource, CraftsPayload, DemandConfidence } from "../types/ah";
 import { activeChips, allFilters, filterRows, isEncoded, sortRows, withoutFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState, FilterValue, SortDir, SortState } from "./columnFilters";
-import { grossSale as netSale, skillColor } from "./leveling";
+import { grossSale as netSale, patternSources, skillColor } from "./leveling";
 import { DEMAND_RANK, itemDisplayName } from "./market";
 import { formatMoney } from "./money";
 import type { CsvCell } from "./export";
@@ -115,7 +115,7 @@ export function buildCraftRows(payload: CraftsPayload, catalog: readonly Catalog
       category: table(payload.categories, catIdx) ?? "",
       itemLevel,
       patternId,
-      sources: sourceMask > 0 ? (meta.sources ?? []).filter((_, i) => (sourceMask & (1 << i)) !== 0) : [],
+      sources: patternSources(sourceMask, patternId, meta.sources),
       spec: table(meta.specs, specIdx) ?? "",
       boe: boeRaw === 0 ? 0 : boeRaw === UNKNOWN ? UNKNOWN : 1,
       matCost: ev[1],
@@ -366,9 +366,11 @@ export function craftFilterState(query: CraftsQuery): FilterState {
 
 /**
  * `query` with one header filter changed: the shared keys edit their own control (a select's checkboxes act
- * as a radio: the single pick replaces the current one), the rest land in `query.columns`.
+ * as a radio: the single pick replaces the current one), the rest land in `query.columns`. Picking another
+ * profession drops a specialization it does not have (`specsOf` names each profession's; with every profession
+ * shown, or without `specsOf`, any specialization stays a meaningful filter).
  */
-export function setCraftFilter(query: CraftsQuery, key: string, value: FilterValue | undefined): CraftsQuery {
+export function setCraftFilter(query: CraftsQuery, key: string, value: FilterValue | undefined, specsOf?: (profession: string) => readonly string[]): CraftsQuery {
   const replace = (current: string | null, picked: FilterValue | undefined): string | null => {
     const list: readonly string[] = Array.isArray(picked) ? picked : [];
     return list.find((v) => v !== current) ?? list[0] ?? null;
@@ -377,8 +379,10 @@ export function setCraftFilter(query: CraftsQuery, key: string, value: FilterVal
   switch (key) {
     case "search":
       return { ...query, search: typeof value === "string" ? value : "" };
-    case "profession":
-      return { ...query, profession: replace(query.profession, value) };
+    case "profession": {
+      const profession = replace(query.profession, value);
+      return { ...query, profession, spec: profession !== null && specsOf !== undefined && query.spec !== null && !specsOf(profession).includes(query.spec) ? null : query.spec };
+    }
     case "spec":
       return { ...query, spec: replace(query.spec, value) };
     case "source":

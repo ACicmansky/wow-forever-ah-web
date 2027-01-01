@@ -101,7 +101,7 @@ afterEach(() => {
 
 test("the default plan: the first profession, skill 1–300, net of resale — one orange step, the gap before it said plainly, the URL left bare", async () => {
   const ui = await renderBoard("");
-  expect(ui.container.textContent).toContain("13 recipes");
+  expect(ui.container.textContent).toContain("21 recipes");
   expect(ui.container.textContent).toContain("12m old");
   expect(ui.plan()).toEqual([["275 → 300", "Arcanite Bar spell #17580", "orange", "100%", "≈ 25"]]);
   expect(ui.container.textContent).toContain("1 step · ≈ 25 crafts · 1 of 1 recipe usable");
@@ -201,7 +201,7 @@ test("the controls write the URL: profession, skill range, objective, pattern so
   expect(ui.pressed("Trainer")).toBe("false");
   expect(ui.steps().map((row) => row.textContent)).toEqual(["No eligible recipe gives a skill point between 250 and 275.Reset filters"]); // the leather conversion is a trainer pattern too
   expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Skill 250–274 cannot be gained under these filters");
-  expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Left out: 3 need another pattern source.");
+  expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Left out: 1 unpriced (a reagent has no AH, vendor, or sub-craft price), 3 need another pattern source."); // the leather conversion is a trainer pattern too; the Dragonscale recipe is unsolved
   await ui.click(ui.button("Trainer"));
   expect(ui.url()).toContain("&src=drop%2Cquest%2Ctrainer%2Cfavor%2Ccraft%2Cfish");
   expect(ui.pressed("Drop")).toBe("true");
@@ -246,7 +246,7 @@ test("× plans around a recipe: the next cheapest takes over, the skipped one is
     ["275 → 300", "Living Leggings spell #19067"],
   ]);
   expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Skill 170–274 cannot be gained under these filters");
-  expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Left out: 2 skipped.");
+  expect(ui.$('[aria-label="Skill gaps"]')!.textContent).toContain("Left out: 1 unpriced (a reagent has no AH, vendor, or sub-craft price), 2 skipped.");
   // The bare URL clears the skips; a shared URL with junk in it falls back and is rewritten.
   const fresh = await renderBoard("?prof=Leatherworking&from=250&skip=abc&to=-3&mode=cheapest");
   expect(fresh.url()).toBe("/leveling?prof=Leatherworking&from=250");
@@ -275,6 +275,65 @@ test("switching professions clears profession-specific spec and skip filters; ou
   expect(clamped.$<HTMLInputElement>("#level-to")!.value).toBe("1");
   expect(clamped.plan()).toEqual([["100 → 170", "Charger's Belt spell #19055", "orange → yellow → green", "100% → 2%", "≈ 245"]]);
   await clamped.unmount();
+});
+
+test("the Specialization dropdown offers only the profession's own specializations, and none for a profession without; a stale spec is reset on switching and dropped from the URL", async () => {
+  const options = (ui: Awaited<ReturnType<typeof renderBoard>>) => [...ui.$$('select[aria-label="Specialization"] option')].map((o) => o.textContent);
+  // Alchemy has none: no dropdown at all, and a `?spec=` beside it is junk, rewritten away like any other.
+  const alchemy = await renderBoard("?prof=Alchemy&spec=Master+Hammersmith");
+  expect(alchemy.$('select[aria-label="Specialization"]')).toBeNull();
+  expect(alchemy.url()).toBe("/leveling"); // Alchemy is the default profession: the canonical URL is the bare one
+  expect(alchemy.plan()).toEqual([["275 → 300", "Arcanite Bar spell #17580", "orange", "100%", "≈ 25"]]);
+  await alchemy.unmount();
+
+  // Blacksmithing: its five in the payload's order — nothing of Leatherworking's or Engineering's.
+  const bs = await renderBoard("?prof=Blacksmithing");
+  expect(options(bs)).toEqual(["Any specialization", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
+  await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!, "Master Hammersmith");
+  expect(bs.url()).toBe("/leveling?prof=Blacksmithing&spec=Master+Hammersmith");
+  expect(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("Master Hammersmith");
+  // Engineering: only its two, and the Blacksmithing spec is not among them — it is reset, and the URL no longer carries it.
+  await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Engineering");
+  expect(options(bs)).toEqual(["Any specialization", "Goblin Engineer", "Gnomish Engineer"]);
+  expect(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("");
+  expect(bs.url()).toBe("/leveling?prof=Engineering");
+  // Picking one, then a profession without specializations: the dropdown goes, and so does the spec.
+  await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Specialization"]')!, "Gnomish Engineer");
+  expect(bs.url()).toBe("/leveling?prof=Engineering&spec=Gnomish+Engineer");
+  await bs.type(bs.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Alchemy");
+  expect(bs.$('select[aria-label="Specialization"]')).toBeNull();
+  expect(bs.url()).toBe("/leveling");
+  expect(bs.button("Reset filters")).toBeNull();
+  await bs.unmount();
+  // A shared link carrying another profession's spec opens the profession's own plan, canonical.
+  const stale = await renderBoard("?prof=Blacksmithing&spec=Gnomish+Engineer");
+  expect(stale.url()).toBe("/leveling?prof=Blacksmithing");
+  expect(stale.$<HTMLSelectElement>('select[aria-label="Specialization"]')!.value).toBe("");
+  await stale.unmount();
+});
+
+test("Trainer-only plans real steps on the no-bit trainer recipes instead of one bogus 1–299 gap; drops-only on the same profession is the honest gap", async () => {
+  // Before the fix the standard trainer recipes (pattern_id -1, source_mask 0 in the export) decoded as "source unknown",
+  // so Trainer-only left nothing and every profession read "Skill 1–299 cannot be gained under these filters".
+  const bs = await renderBoard("?prof=Blacksmithing&src=trainer");
+  expect(bs.$$('.mkt-seg-btn[aria-pressed="true"]').map((b) => b.textContent)).toEqual(["Net of resale", "Trainer"]);
+  expect(bs.plan()).toEqual([["265 → 300", "Arcanite Skeleton Key spell #17192", "orange → yellow", "100% → 82%", "≈ 36"]]);
+  expect(bs.$('[aria-label="Skill gaps"]')!.textContent).toContain("Skill 1–264 cannot be gained under these filters");
+  expect(bs.$('[aria-label="Skill gaps"]')!.textContent).not.toContain("1–299");
+  expect(bs.$('[aria-label="Skill gaps"]')!.textContent).not.toContain("need another pattern source");
+  expect(bs.$$("tbody .mkt-meta-badge").map((b) => b.textContent)).toEqual(["Trainer"]);
+  expect(bs.$("#leveling-shopping-text")!.textContent).not.toContain("Patterns to pick up"); // a trainer recipe is never a pattern to pick up
+  expect(bs.container.textContent).toContain("1 of 6 recipes usable · 5 unpriced");
+  await bs.unmount();
+  const alchemy = await renderBoard("?prof=Alchemy&src=trainer");
+  expect(alchemy.plan()).toEqual([["275 → 300", "Arcanite Bar spell #17580", "orange", "100%", "≈ 25"]]);
+  expect(alchemy.$('[aria-label="Skill gaps"]')!.textContent).toContain("Skill 1–274 cannot be gained under these filters");
+  await alchemy.unmount();
+  // Drops only: the trainer recipes are correctly left out — that 1–299 gap is real.
+  const drops = await renderBoard("?prof=Alchemy&src=drop");
+  expect(drops.$('[aria-label="Skill gaps"]')!.textContent).toContain("Skill 1–299 cannot be gained under these filters");
+  expect(drops.$('[aria-label="Skill gaps"]')!.textContent).toContain("Left out: 1 need another pattern source.");
+  await drops.unmount();
 });
 
 test("the export buttons: plan CSV, shopping-list copy and CSV, Auctionator searches; all disabled with nothing to export", async () => {

@@ -28,6 +28,7 @@ import {
   planLeveling,
   shoppingCsvRows,
   shoppingListText,
+  specsForProfession,
   type LevelingMode,
   type LevelingQuery,
   type LevelingStep,
@@ -124,6 +125,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
     [payload],
   );
   const defaultProfession = meta.professions[0] ?? "";
+  const specsOf = (profession: string): string[] => specsForProfession(payload, profession);
   const recipes = useMemo(() => {
     const items = new Map(catalog.map((item) => [item.item_id, item] as const));
     return levelingRecipes(
@@ -132,8 +134,9 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
       (id) => items.get(id)?.icon ?? null,
     );
   }, [payload, catalog]);
-  // On mount the URL wins; the bare `/leveling` is the first profession, 1–300, net of resale.
-  const [initial] = useState(() => parseLevelingQuery(search, meta, defaultProfession) ?? { ...DEFAULT_LEVELING_QUERY, profession: defaultProfession });
+  // On mount the URL wins; the bare `/leveling` is the first profession, 1–300, net of resale. A `spec=` the profession
+  // does not have is dropped, like any other junk value.
+  const [initial] = useState(() => parseLevelingQuery(search, meta, defaultProfession, specsOf) ?? { ...DEFAULT_LEVELING_QUERY, profession: defaultProfession });
   const [query, setQuery] = useState<LevelingQuery>(initial);
   const plan = useMemo(() => planLeveling(recipes, query), [recipes, query]);
 
@@ -144,7 +147,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
     const searchChanged = lastSearch.current !== search;
     lastSearch.current = search;
     if (searchChanged) {
-      const target = parseLevelingQuery(search, meta, defaultProfession) ?? { ...DEFAULT_LEVELING_QUERY, profession: defaultProfession };
+      const target = parseLevelingQuery(search, meta, defaultProfession, specsOf) ?? { ...DEFAULT_LEVELING_QUERY, profession: defaultProfession };
       if (levelingSearch(target, meta, defaultProfession) !== levelingSearch(query, meta, defaultProfession)) {
         setQuery(target);
         return;
@@ -190,6 +193,8 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
   ];
   const shoppingRows = groups.filter(([, , items]) => items.length > 0);
   const craftsLink = craftsSearch({ ...DEFAULT_CRAFTS_QUERY, profession: plan.profession });
+  // Only the professions with specializations offer one, and only their own.
+  const professionSpecs = specsOf(plan.profession);
 
   return (
     <>
@@ -232,10 +237,10 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
             ))}
           </div>
 
-          {meta.specs.length > 0 && (
+          {professionSpecs.length > 0 && (
             <select name="spec" className="mkt-select" aria-label="Specialization" value={query.spec ?? ""} onChange={(e) => update({ spec: e.target.value || null })}>
               <option value="">Any specialization</option>
-              {meta.specs.map((value) => (
+              {professionSpecs.map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>
