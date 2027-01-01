@@ -539,6 +539,7 @@ describe("tooltip cards", () => {
     best_sell_pct: null,
     median_24h: null,
     icon: "132889",
+    fresh_low: null,
     ...overrides,
   });
   const BASE = "https://render.worldofwarcraft.com/forever-eu/icons/56";
@@ -808,7 +809,7 @@ describe("ColumnsPicker", () => {
     expect(ui.onToggle).toHaveBeenLastCalledWith("dos", false);
     expect(dialog.querySelector<HTMLButtonElement>(".mkt-popover-reset")!.disabled).toBe(true); // nothing customized yet
     await ui.rerender({ hidden: ["dos"], widths: {} });
-    expect(ui.button.textContent).toBe("Columns (11/12)");
+    expect(ui.button.textContent).toBe("Columns (12/13)");
     expect(ui.dialog!.querySelector<HTMLButtonElement>(".mkt-popover-reset")!.disabled).toBe(false);
     await click(dialog.querySelector(".mkt-popover-reset")!);
     expect(ui.onReset).toHaveBeenCalledTimes(1);

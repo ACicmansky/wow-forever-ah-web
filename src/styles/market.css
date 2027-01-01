@@ -812,6 +812,14 @@ a.mkt-item-link:hover {
   color: var(--amber);
 }
 
+/* The 24 h fresh floor well above Min: the cheap listing is an older, still-unsold wall. */
+.mkt-stale-floor,
+.mkt-stale-floor .money-g,
+.mkt-stale-floor .money-s,
+.mkt-stale-floor .money-c {
+  color: var(--amber);
+}
+
 .mkt-churn-high {
   color: var(--amber);
 }

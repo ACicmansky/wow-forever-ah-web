@@ -275,6 +275,8 @@ test("search_items: case-insensitive substring, exact id first, most traded firs
     low30: "26s 16c",
     median_7d_copper: 2320.5,
     median_7d: "23s 21c",
+    fresh_low_copper: 2605, // every cheap listing is fresh: the floor equals Min
+    fresh_low: "26s 05c",
     vs_7d_pct: 12.7,
     verdict: "HIGH",
     supply: 7856,
@@ -316,6 +318,8 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
       median_7d: "23s 21c",
       median_24h_copper: 2310.5,
       median_24h: "23s 11c",
+      fresh_low_copper: 2605,
+      fresh_low: "26s 05c",
       vendor_sell_copper: 600,
       vendor_sell: "6s",
       vs_7d_pct: 12.7,
@@ -338,6 +342,11 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
     generated_at: "2026-12-19T18:44:55Z",
   });
 
+  // A stale cheap wall: the fresh floor sits well above Min, so the card carries both figures side by side.
+  expect(await data(live(), "get_item_price", { item_id: 15063 })).toMatchObject({
+    price: { min_copper: 420000, min: "42g 00s", fresh_low_copper: 560000, fresh_low: "56g 00s", low30_copper: 425000 },
+  });
+
   // Arcanite Bar is both crafted (best profit first) and spent, with the spending recipe's output named.
   expect((await data(live(), "get_item_price", { item_id: 12361 })).crafts).toEqual({
     crafted_by: [{ spell_id: 17580, profession: "Alchemy", skill_req: 275, net_profit_copper: 6430, net_profit: "64s 30c" }],
@@ -348,7 +357,7 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
   // An item no recipe touches has no crafts block; the icon stem resolves under the envelope's CDN base.
   const lotus = await data(live(), "get_item_price", { item_id: 13468 });
   expect(lotus).toMatchObject({ name: "Black Lotus", verdict: "HIGH", price: { vs_7d_pct: 8.8 }, icon_url: `${ICONS}/132889.jpg`, crafts: null });
-  // No price, no 7-day baseline → no verdict; unknown timing stays null.
+  // No price, no 7-day baseline → no verdict; unknown timing stays null; no listing first seen in 24 h → a null fresh floor, never a pretend zero.
   expect(await data(live(), "get_item_price", { item_id: 25 })).toMatchObject({
     name: "Worn Shortsword",
     kind: "equipment",
@@ -356,10 +365,22 @@ test("get_item_price: the full card with copper and g/s/c prices, verdict, timin
     verdict_text: "Fairly priced — at the 7d median (24h median 10s).",
     best_buy: null,
     best_sell: null,
-    price: { median_7d_copper: 1000 },
+    price: { median_7d_copper: 1000, fresh_low_copper: null, fresh_low: null },
   });
 
   expect(await failure(live(), "get_item_price", { item_id: 99999 })).toBe("Item 99999 is not in the catalog. Use search_items to find an item id.");
+});
+
+test("fresh_low on an older snapshot: a catalog without the column, or with a 0 cell, answers null — never a pretend floor", async () => {
+  // A 26-column snapshot from before the column: the other prices are intact and the floor is simply absent.
+  const older = { ...catalogFixture, cols: catalogFixture.cols.slice(0, 26), rows: catalogFixture.rows.map((row) => row.slice(0, 26)) };
+  const olderEnv = testEnv({ catalog: await gzipJson(older), crafts: CRAFTS_GZ, deals: DEALS_GZ }, { PUBLIC_MARKET: "true" });
+  expect((await data(olderEnv, "get_item_price", { item_id: 12359 })).price).toMatchObject({ min_copper: 2605, low30_copper: 2616, fresh_low_copper: null, fresh_low: null });
+  expect((await data(olderEnv, "search_items", { q: "thorium" })).items[0]).toMatchObject({ min_copper: 2605, fresh_low_copper: null, fresh_low: null });
+  // A 0 cell (no listing qualified) reads the same as an absent column.
+  const zeroed = { ...catalogFixture, rows: catalogFixture.rows.map((row) => [...row.slice(0, 26), 0]) };
+  const zeroEnv = testEnv({ catalog: await gzipJson(zeroed), crafts: CRAFTS_GZ, deals: DEALS_GZ }, { PUBLIC_MARKET: "true" });
+  expect((await data(zeroEnv, "get_item_price", { item_id: 15063 })).price).toMatchObject({ min_copper: 420000, fresh_low_copper: null, fresh_low: null });
 });
 
 test("top_crafts: Leatherworking 250–300 under the default gates, net profit descending, names joined, deposits and bands", async () => {

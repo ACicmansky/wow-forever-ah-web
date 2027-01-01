@@ -247,14 +247,28 @@ interface PriceFields {
   low30: string;
   median_7d_copper: number | null;
   median_7d: string | null;
+  /** The 24 h fresh floor: null on an older snapshot without the column, when no fresh listing qualified, or on a 0 cell. */
+  fresh_low_copper: number | null;
+  fresh_low: string | null;
 }
 
-/** The going price (`low30`, else `min`) with its 7-day baseline, in copper and `g/s/c`. */
+/** The going price (`low30`, else `min`) with its 7-day baseline and 24 h fresh floor, in copper and `g/s/c`. */
 function priceFields(row: CatalogRow, ix: Index): PriceFields {
   const min = num(at(row, ix, "min_price"));
   const low30 = num(at(row, ix, "low30"));
   const med = nullableNum(at(row, ix, "median_7d"));
-  return { min_copper: min, min: formatMoney(min), low30_copper: low30, low30: formatMoney(low30), median_7d_copper: med, median_7d: fmt(med) };
+  const fresh = nullableNum(at(row, ix, "fresh_low"));
+  const freshLow = fresh !== null && fresh > 0 ? fresh : null;
+  return {
+    min_copper: min,
+    min: formatMoney(min),
+    low30_copper: low30,
+    low30: formatMoney(low30),
+    median_7d_copper: med,
+    median_7d: fmt(med),
+    fresh_low_copper: freshLow,
+    fresh_low: fmt(freshLow),
+  };
 }
 
 /** The effective going price and its verdict inputs for one catalog row. */
@@ -797,7 +811,8 @@ const TOOLS: readonly ToolSpec[] = [
   tool<SearchArgs>({
     name: "search_items",
     description: "Search the live auction house catalog by item name (case-insensitive substring) or exact numeric item id. "
-      + "Hits carry the going price (min, low30), the 7-day median, demand confidence (HIGH / MED / LOW), supply, sold per day, and the price verdict. "
+      + "Hits carry the going price (min, low30), the 24-hour fresh floor (fresh_low: the cheapest listing first seen in the last 24 h, so a stale unsold wall does not read as the clearing price; null when none or on an older snapshot), "
+      + "the 7-day median, demand confidence (HIGH / MED / LOW), supply, sold per day, and the price verdict. "
       + "Ranked by exact id, then name prefix, then substring — most traded first within each. " + COPPER,
     inputSchema: {
       type: "object",
@@ -823,7 +838,8 @@ const TOOLS: readonly ToolSpec[] = [
   }),
   tool<{ item_id: number }>({
     name: "get_item_price",
-    description: "Full live price card for one item id: copper and g/s/c prices (min, low30, 7-day and 24-hour medians, vendor sell price), "
+    description: "Full live price card for one item id: copper and g/s/c prices (min, low30, the 24-hour fresh floor fresh_low — the cheapest listing first seen in the last 24 h, "
+      + "null when none or on an older snapshot — 7-day and 24-hour medians, vendor sell price), "
       + "the price verdict with its plain-English line, demand confidence, supply, sold per day, days of supply, the best UTC buy / sell windows, "
       + "the icon URL, and its crafting role (recipes that craft it or spend it as a reagent) once the crafts data is published. "
       + "Use search_items first when the id is unknown. " + COPPER,

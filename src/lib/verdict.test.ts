@@ -83,6 +83,7 @@ describe("verdictFor — the ForeverAHTooltip thresholds, 1:1", () => {
         best_sell_pct: null,
         median_24h: null,
         icon: null,
+        fresh_low: null,
       }) as CatalogItem;
     const probe = [row(1, 99), row(2, 100), row(3, 104), row(4, 105), row(5, 106)];
     const badged = probe.filter((r) => verdictForItem(r) === "INSTANT BUY").map((r) => r.item_id);
@@ -135,6 +136,7 @@ describe("verdictFor — the ForeverAHTooltip thresholds, 1:1", () => {
         best_sell_pct: null,
         median_24h: null,
         icon: null,
+        fresh_low: null,
         ...overrides,
       }) as CatalogItem;
     const items = [

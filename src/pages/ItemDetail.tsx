@@ -8,10 +8,12 @@ import {
   fetchCatalog,
   fetchCrafts,
   fetchItemShard,
+  formatCompactDeltaPct,
   formatDeltaPct,
   formatRate,
   itemDisplayName,
   itemKind,
+  staleFloorGapPct,
   trailingMedian24h,
   vendorAhFloor,
 } from "../lib/market";
@@ -173,6 +175,7 @@ export function ItemDetail({ id }: { id: string }) {
   const latestBar = bars.length > 0 ? bars[bars.length - 1]! : null;
   const effectiveLow30 = item?.low30 ?? latestBar?.[2] ?? 0;
   const minLooksBait = item !== null && item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
+  const staleFloor = item ? staleFloorGapPct(item) : null;
   const atOrBelowFloor = floor > 0 && effectiveLow30 > 0 && effectiveLow30 <= floor;
   const timestamps = state.shard?.timestamps ?? [];
   // The catalog's own 24-hour median, or the same figure computed from the item's bars on an older snapshot.
@@ -254,6 +257,22 @@ export function ItemDetail({ id }: { id: string }) {
                 {item.min_price > 0 ? <Money copper={item.min_price} /> : "—"}
               </span>
               <span className="mkt-kpi-sub">{minLooksBait ? "Possible bait (<75% low30)" : "Cheapest buyout"}</span>
+            </div>
+
+            <div className="mkt-kpi">
+              <span className="mkt-kpi-label">Fresh Low (24h)</span>
+              <span className={`mkt-kpi-val${staleFloor !== null ? " mkt-stale-floor" : ""}`}>
+                {item.fresh_low !== null ? <Money copper={item.fresh_low} /> : "—"}
+              </span>
+              <span className="mkt-kpi-sub">
+                {staleFloor !== null ? (
+                  <span className="mkt-stale-floor">{formatCompactDeltaPct(staleFloor)} vs Min — a stale wall</span>
+                ) : item.fresh_low !== null ? (
+                  "Cheapest listing first seen in 24 h"
+                ) : (
+                  "No listing first seen in 24 h"
+                )}
+              </span>
             </div>
 
             <div className="mkt-kpi">

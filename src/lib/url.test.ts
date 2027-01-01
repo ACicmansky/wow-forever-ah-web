@@ -71,6 +71,7 @@ describe("parseMarketQuery / marketSearch", () => {
     // dir defaults to the picked column's own direction, so `?sort=name` is A→Z like clicking the header.
     expect(parseMarketQuery("?sort=name")?.query).toMatchObject({ sortBy: "name", sortDir: "asc" });
     expect(parseMarketQuery("?sort=best_sell_pct")?.query).toMatchObject({ sortBy: "best_sell_pct", sortDir: "desc" });
+    expect(parseMarketQuery("?sort=fresh_low")?.query).toMatchObject({ sortBy: "fresh_low", sortDir: "asc" }); // the 24 h fresh floor sorts cheapest first, like Min
     // Preset-only sort keys are valid `sort` values too.
     expect(parseMarketQuery("?sort=vendor_profit")?.query).toMatchObject({ sortBy: "vendor_profit", sortDir: "desc" });
   });
@@ -97,6 +98,7 @@ describe("parseMarketQuery / marketSearch", () => {
     expect(roundTrip({ columns: { verdict: ["NONE"] } })).toBe("?verdict=NONE");
     expect(roundTrip({ columns: { low30: { min: null, max: 50000 } } })).toBe("?low30_max=50000"); // whole copper
     expect(roundTrip({ columns: { min_price: { min: 10000, max: 25000 } } })).toBe("?min_price_min=10000&min_price_max=25000"); // the sort keys, so they line up with `sort=`
+    expect(roundTrip({ columns: { fresh_low: { min: null, max: 560000 } } })).toBe("?fresh_low_max=560000"); // the 24 h fresh floor, whole copper
     expect(roundTrip({ columns: { med7d: { min: 10000, max: null } } })).toBe("?med7d_min=10000"); // the 7d-median column's compact key
     expect(roundTrip({ columns: { vs7d: { min: null, max: -15.5 } } })).toBe("?vs7d_max=-15.5");
     expect(roundTrip({ columns: { buy: { activeNow: true, hasTiming: false, min: null, max: null } } })).toBe("?buy_now=1");

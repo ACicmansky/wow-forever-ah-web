@@ -17,6 +17,8 @@ import {
   formatDeltaPct,
   itemKind,
   shardForItem,
+  STALE_FLOOR_GAP_PCT,
+  staleFloorGapPct,
   trailingMedian24h,
   vendorAhFloor,
   catalogIconBaseUrl,
@@ -55,6 +57,7 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     best_sell_pct: null,
     median_24h: null,
     icon: null,
+    fresh_low: null,
     ...overrides,
   };
 }
@@ -472,26 +475,36 @@ describe("catalogItems optional trailing columns", () => {
   const row = (tail: unknown[]): unknown[] => [13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, ...tail];
   const payload = (cols: readonly string[], rows: unknown[][]) => catalogItems({ schema_version: 1, generated_at: "2026-12-19T18:44:55Z", cols: [...cols], rows });
 
-  test("CATALOG_COLS is the exporter's 26-column row: 20 core, 4 timing, median_24h, icon", () => {
-    expect(CATALOG_COLS).toHaveLength(26);
-    expect(CATALOG_COLS.slice(20)).toEqual(["best_buy_hour", "best_buy_pct", "best_sell_hour", "best_sell_pct", "median_24h", "icon"]);
+  test("CATALOG_COLS is the exporter's 27-column row: 20 core, 4 timing, median_24h, icon, fresh_low", () => {
+    expect(CATALOG_COLS).toHaveLength(27);
+    expect(CATALOG_COLS.slice(20)).toEqual(["best_buy_hour", "best_buy_pct", "best_sell_hour", "best_sell_pct", "median_24h", "icon", "fresh_low"]);
   });
 
-  test("resolves the four trailing best_* columns plus median_24h and icon", () => {
-    const [item] = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5, 149000.5, "132889"])]);
-    expect(item).toMatchObject({ best_buy_hour: 3, best_buy_pct: -14.2, best_sell_hour: 15, best_sell_pct: 18.5, median_24h: 149000.5, icon: "132889" });
+  test("resolves the four trailing best_* columns plus median_24h, icon, and fresh_low", () => {
+    const [item] = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5, 149000.5, "132889", 102000])]);
+    expect(item).toMatchObject({ best_buy_hour: 3, best_buy_pct: -14.2, best_sell_hour: 15, best_sell_pct: 18.5, median_24h: 149000.5, icon: "132889", fresh_low: 102000 });
   });
 
   test("an older payload without the columns, or with them empty, maps to null — never undefined", () => {
     const older = CATALOG_COLS.slice(0, 20); // a snapshot from before the timing pass
     const timed = CATALOG_COLS.slice(0, 24); // a snapshot from before median_24h / icon
+    const preFresh = CATALOG_COLS.slice(0, 26); // a snapshot from before fresh_low
     const sparse = CATALOG_COLS; // declared but absent from the row
-    const items = [...payload(older, [row([])]), ...payload(timed, [row([4, -9.1, null, undefined])]), ...payload(sparse, [row([])]), ...payload(sparse, [row([4, -9.1, null, undefined, null, ""] )])];
-    expect(items[0]).toMatchObject({ name: "Black Lotus", best_buy_hour: null, best_buy_pct: null, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null });
-    expect(items[1]).toMatchObject({ best_buy_hour: 4, best_buy_pct: -9.1, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null });
-    expect(items[2]).toMatchObject({ best_buy_hour: null, best_sell_pct: null, median_24h: null, icon: null });
-    expect(items[3]).toMatchObject({ median_24h: null, icon: "" }); // "" (no icon) is left for resolveIconUrl to treat as null
+    const items = [...payload(older, [row([])]), ...payload(timed, [row([4, -9.1, null, undefined])]), ...payload(preFresh, [row([4, -9.1, null, undefined, null, ""])]), ...payload(sparse, [row([])]), ...payload(sparse, [row([4, -9.1, null, undefined, null, ""] )])];
+    expect(items[0]).toMatchObject({ name: "Black Lotus", best_buy_hour: null, best_buy_pct: null, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null, fresh_low: null });
+    expect(items[1]).toMatchObject({ best_buy_hour: 4, best_buy_pct: -9.1, best_sell_hour: null, best_sell_pct: null, median_24h: null, icon: null, fresh_low: null });
+    expect(items[2]).toMatchObject({ icon: "", fresh_low: null }); // the icon column but not fresh_low: an older 26-column snapshot
+    expect(items[3]).toMatchObject({ best_buy_hour: null, best_sell_pct: null, median_24h: null, icon: null, fresh_low: null });
+    expect(items[4]).toMatchObject({ median_24h: null, icon: "", fresh_low: null }); // "" (no icon) is left for resolveIconUrl to treat as null
     for (const item of items) expect(Object.values(item).includes(undefined)).toBe(false);
+  });
+
+  test("fresh_low reads as a price: 0, NaN, null, undefined, and non-numeric cells are null — never a pretend floor", () => {
+    const cells = [0, NaN, null, undefined, "", "102000", Infinity, -1];
+    const items = payload(CATALOG_COLS, cells.map((cell) => row([3, -14.2, 15, 18.5, 149000.5, "132889", cell])));
+    expect(items.map((item) => item.fresh_low)).toEqual([null, null, null, null, null, null, null, null]);
+    const priced = payload(CATALOG_COLS, [row([3, -14.2, 15, 18.5, 149000.5, "132889", 0.5])])[0]!;
+    expect(priced.fresh_low).toBe(0.5); // a real (fractional copper) floor is kept as-is
   });
 });
 
@@ -593,7 +606,7 @@ describe("deals & icon base URL caching", () => {
       generated_at: "2026-12-19T18:44:55Z",
       ...(iconBaseUrl ? { icon_base_url: iconBaseUrl } : {}),
       cols: [...CATALOG_COLS],
-      rows: [[13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, 5, -22.1, 19, 18.7, 150000, "132889"]],
+      rows: [[13468, "Black Lotus", "UNCOMMON", 7, 9, 1000, 60, 0, 1, 0, 0, 101100, 102312, 153249, 874, 2107.92, 0.11, 0.4, "HIGH", false, 5, -22.1, 19, 18.7, 150000, "132889", 101100]],
     });
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -602,7 +615,7 @@ describe("deals & icon base URL caching", () => {
     vi.stubGlobal("fetch", fetchMock);
     const [item] = await fetchCatalog();
     expect(catalogIconBaseUrl()).toBe("https://render.worldofwarcraft.com/forever-us/icons/56");
-    expect(item).toMatchObject({ item_id: 13468, median_24h: 150000, icon: "132889", best_sell_hour: 19 });
+    expect(item).toMatchObject({ item_id: 13468, median_24h: 150000, icon: "132889", best_sell_hour: 19, fresh_low: 101100 });
     clearMarketCache();
     expect(catalogIconBaseUrl()).toBeNull();
     await fetchCatalog();
@@ -709,20 +722,50 @@ describe("market UI widgets (SSR smoke)", () => {
   });
 });
 
+describe("staleFloorGapPct: the fresh floor well above Min is a stale cheap wall", () => {
+  test("null without a fresh floor or a Min (an older snapshot, an unpriced item), or within the noise", () => {
+    expect(STALE_FLOOR_GAP_PCT).toBe(25);
+    expect(staleFloorGapPct(makeItem({ min_price: 1000, fresh_low: null }))).toBeNull();
+    expect(staleFloorGapPct(makeItem({ min_price: 0, fresh_low: 1000 }))).toBeNull();
+    expect(staleFloorGapPct(makeItem({ min_price: 1000, fresh_low: 1000 }))).toBeNull(); // every cheap listing is fresh
+    expect(staleFloorGapPct(makeItem({ min_price: 1000, fresh_low: 1249 }))).toBeNull(); // +24.9 %: just under the bar
+    expect(staleFloorGapPct(makeItem({ min_price: 1000, fresh_low: 1250 }))).toBe(25); // exactly at the bar
+  });
+
+  test("the gap as a percentage of Min once it is notable", () => {
+    expect(staleFloorGapPct(makeItem({ min_price: 420000, fresh_low: 560000 }))).toBeCloseTo(33.333, 2);
+    expect(staleFloorGapPct(makeItem({ min_price: 1700000, fresh_low: 2200000 }))).toBeCloseTo(29.412, 2);
+    expect(staleFloorGapPct(makeItem({ min_price: 1, fresh_low: 3 }))).toBe(200);
+  });
+
+  test("the fixture carries both a stale wall and a clean floor", () => {
+    const items = catalogItems(JSON.parse(readFileSync(new URL("../../fixtures/catalog.json", import.meta.url), "utf8")));
+    const byId = (id: number) => items.find((item) => item.item_id === id)!;
+    expect(staleFloorGapPct(byId(15063))).not.toBeNull(); // Devilsaur Gauntlets
+    expect(staleFloorGapPct(byId(15060))).not.toBeNull(); // Living Leggings
+    expect(staleFloorGapPct(byId(12359))).toBeNull(); // Thorium Bar
+    expect(staleFloorGapPct(byId(25))).toBeNull(); // Worn Shortsword: no fresh listing at all
+    expect(byId(25).fresh_low).toBeNull();
+  });
+});
+
 describe("marketCsvRows: the table as a spreadsheet document", () => {
   const items = catalogItems(JSON.parse(readFileSync(new URL("../../fixtures/catalog.json", import.meta.url), "utf8")));
   const thorium = items.find((item) => item.item_id === 12359)!;
   const sword = items.find((item) => item.item_id === 25)!;
+  const gauntlets = items.find((item) => item.item_id === 15063)!;
 
   test("one row per item under the header: ids, the verdict, money in whole copper, times in UTC hours, missing figures empty", () => {
-    expect(MARKET_CSV_HEADER).toHaveLength(21);
+    expect(MARKET_CSV_HEADER).toHaveLength(22);
     expect(marketCsvRows([thorium, sword])).toEqual([
-      [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
-      [25, "Worn Shortsword", "EQP", "COMMON", 2, "FAIR", 1000, 985, 1000, 1000, 0, null, null, null, null, 9, 1.88, 4.7, 4, "LOW", 7],
+      [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
+      [25, "Worn Shortsword", "EQP", "COMMON", 2, "FAIR", 1000, 985, null, 1000, 1000, 0, null, null, null, null, 9, 1.88, 4.7, 4, "LOW", 7], // no fresh listing → an empty Fresh Low cell
     ]);
+    // A stale cheap wall: the fresh floor is exported beside the Min it sits above, in whole copper.
+    expect(marketCsvRows([gauntlets])[0]!.slice(6, 11)).toEqual([425000, 420000, 560000, 440000, 435000]);
     // An untraded item has empty money cells, never a pretend zero; a nameless one reads as its `Item #id`.
     const dead = makeItem({ low30: 0, min_price: 0, median_7d: null, median_24h: null, sell_price: 0, name: null, item_id: 999 });
-    expect(marketCsvRows([dead])[0]).toEqual([999, "Item #999", "COM", "COMMON", 40, null, null, null, null, null, null, null, null, null, null, 50, 25, 2, 0.5, "HIGH", null]);
+    expect(marketCsvRows([dead])[0]).toEqual([999, "Item #999", "COM", "COMMON", 40, null, null, null, null, null, null, null, null, null, null, null, 50, 25, 2, 0.5, "HIGH", null]);
   });
 
   test("the document is RFC 4180 through and through, and an item name cannot run as a formula", () => {

@@ -15,8 +15,8 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
   (key `crafts`: every tracked recipe priced once), plus the
   gzipped Lua `tooltip_lua` key published by the collector.
   Catalog rows end with optional trailing columns — the four timing columns `best_buy_hour`, `best_buy_pct`,
-  `best_sell_hour`, `best_sell_pct` (see [Best Time to Buy & Sell](#best-time-to-buy--sell)), then `median_24h` and
-  `icon` — and the envelope carries `icon_base_url`; older snapshots without them resolve to `null` (Item Detail still
+  `best_sell_hour`, `best_sell_pct` (see [Best Time to Buy & Sell](#best-time-to-buy--sell)), then `median_24h`,
+  `icon`, and `fresh_low` — and the envelope carries `icon_base_url`; older snapshots without them resolve to `null` (Item Detail still
   computes timing and the 24-hour median from the item's hourly bars, and missing icons render a placeholder).
   `config:alerts` is the one writable key: the `/alerts` editor saves it via `POST /api/admin/config`
   (strict validation → 400, > 64 KiB → 413, stale `expected_version` → 409 conflict).
@@ -66,7 +66,7 @@ cookie or a Bearer token); `POST /api/market/mcp` shares the gate but parses gzi
 | Route | KV key | Body |
 | --- | --- | --- |
 | `GET /api/market/ops` | `ops` | the public freshness summary only (`schema_version`, `generated_at`, `latest_snapshot_ts`, `houses`, `item_count`), redacted at the edge |
-| `GET /api/market/catalog` | `catalog` | `{schema_version: 1, generated_at, icon_base_url?, cols, rows}` — one row per item, 26 positional columns (`CATALOG_COLS` in `src/types/ah.ts`): 20 core, 4 optional timing, `median_24h` (exact median of `min_price` over the trailing 24 h priced bars, `number \| null`), `icon` (Blizzard render-CDN stem such as `"132889"`, a full `https://render.worldofwarcraft.com/...` URL when off-template, or `null`). `icon_base_url` is `https://render.worldofwarcraft.com/forever-{region}/icons/56`; older snapshots lack the trailing columns and the envelope field, which resolve to `null` |
+| `GET /api/market/catalog` | `catalog` | `{schema_version: 1, generated_at, icon_base_url?, cols, rows}` — one row per item, 27 positional columns (`CATALOG_COLS` in `src/types/ah.ts`): 20 core, 4 optional timing, `median_24h` (exact median of `min_price` over the trailing 24 h priced bars, `number \| null`), `icon` (Blizzard render-CDN stem such as `"132889"`, a full `https://render.worldofwarcraft.com/...` URL when off-template, or `null`), `fresh_low` (the 24 h fresh floor: the newest bar's cheapest unit buyout over only the listings first seen in the last 24 h, so stale unsold walls do not read as the clearing price; `number \| null`, `null` when no listing qualified — `min_price` and `low30` still include older listings). `icon_base_url` is `https://render.worldofwarcraft.com/forever-{region}/icons/56`; older snapshots lack the trailing columns and the envelope field, which resolve to `null` |
 | `GET /api/market/deals` | `deals` | the public deals board (`schema_version: 1`): `generated_at`, `latest_snapshot_ts`, `house_id`, `counts {buy_resell, disenchant, crafts, recipes}`, and three ranked lists — `buy_resell` (liquid items under the vendor floor or ≥ 8 % under their 7-day median; `ref_kind` `vendor_floor` \| `median_7d`, `net_profit` / `margin_pct` after the 5 % AH cut, `is_instant_buy`, best buy/sell windows), `disenchant` (`de_value`, `mats [{item_id, name, chance, avg_qty, unit_price, expected_value}]`), `crafts` (`recipe_id`, `profession`, `mat_cost`, `sale_price`, `mats [{item_id, name, qty, unit_price, source: ah \| subcraft}]`). `404 {"error":"not_found","key":"deals"}` until the next hourly export publishes it |
 | `GET /api/market/crafts` | `crafts` | the deterministic crafts snapshot (`schema_version: 1`, compact arrays, `-1` for every unknown, never `null`): `generated_at`, `latest_snapshot_ts`, `house_id`, `catalog_hash`, `professions`, `categories`, `specs`, `sources`, `mat_sources`, `vendor_prices`, and one row per tracked recipe — `recipes[i] = [spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], …], pattern_id, source_mask, spec_idx, boe]` and `eval[i]` (same order) `= [spell_id, mat_cost, sale_price, deposit, net_profit, margin_x10, demand_idx, sold_day_x10, dos_x10, sell_hour, sell_pct_x10, depth_cap, [[reagent_idx, unit_price, mat_source_idx], …]]`; profitable or not, so the board filters client-side. `*_x10` fields are × 10; `deposit = -1` is *unknown* (an equippable Blizzard's static API does not know), never a pretend `0`; `boe` is `1` BoE / `0` BoP / `-1` unverified. `404 {"error":"not_found","key":"crafts"}` until the next hourly export publishes it |
 | `GET /api/market/items/:shard` | `items:0`…`items:15` | `{schema_version: 1, shard, generated_at, timestamps, cols, bars: {"<item_id>": [[ts_idx, min, low30, med, supply, sold_low, relist], …]}, books: {"<item_id>": [[unit_price, qty], …]}}`; `shard = item_id % 16`, anything but `0`…`15` is `400 {"error":"invalid_shard"}` |
@@ -93,6 +93,13 @@ compact badge in a sortable **Verdict** column (best first; the tooltip is the f
 a banner — e.g. *Great buy — 18% below the 7d median (24h median 21s 40c).* — and a **24h Median** KPI: the
 catalog's `median_24h` when it has one, otherwise the same exact median computed from the item's own hourly bars
 in the shard, so older snapshots still get a figure.
+
+**Fresh Low (24h)** is the stale-aware floor: the catalog's `fresh_low`, the cheapest unit buyout among only the
+listings first seen in the last 24 hours, so a stale unsold wall does not read as the clearing price. **Market** carries
+it as a sortable, money-filterable **Fresh Low** column right after **Min** (and in the CSV export); **Item Detail**
+shows it as a KPI beside **Min Price**. When it sits 25 % or more above Min, the cheap listing is an older one that
+has not sold: the Market cell turns amber with a tooltip, and the KPI turns amber and reads e.g. *+33% vs Min — a stale wall*. Without a
+fresh listing — or on an older snapshot that predates the column — it renders as `—`.
 
 ## Preset views & shareable URLs
 
@@ -249,7 +256,7 @@ added to the header, so the table never grows. The control matches the column's 
 
 | Column type | Control | Applies |
 | --- | --- | --- |
-| Money (Low30, Min, 7d Med, Buy At, DE Value, Mat Cost, Net Profit …) | Min / Max typed as WoW money: `50s`, `2g 50s`, `12s 30c`, `1.5g`, `500c`, or a plain number meaning gold (`10` = `10g`) | on **Apply** or Enter; anything else (negative, mixed-up units) gets an inline error |
+| Money (Low30, Min, Fresh Low, 7d Med, Buy At, DE Value, Mat Cost, Net Profit …) | Min / Max typed as WoW money: `50s`, `2g 50s`, `12s 30c`, `1.5g`, `500c`, or a plain number meaning gold (`10` = `10g`) | on **Apply** or Enter; anything else (negative, mixed-up units) gets an inline error |
 | Number (Supply, Sold/day, DoS, iLvl, Relist, Skill, Depth Cap) | Min / Max; whole numbers only where the column counts (`Skill` is non-negative) | on **Apply** or Enter |
 | Percent (vs 7d, Discount, Margin) | Min / Max, negative allowed | on **Apply** or Enter |
 | Verdict, Demand, Profession, Specialization, Pattern source, Reference (Vendor Floor / 7d Median) | checkboxes (on Crafts, Profession / Specialization / Pattern source act as single-select: picking another replaces the current one) | at once |
@@ -269,7 +276,7 @@ bare numbers). The Market's **Item** search box and **Demand** segmented bar sta
 
 On **Market** the column filters live in the URL like everything else (`src/lib/columnFilters.ts`):
 `verdict=GREAT+BUY%2CGOOD+BUY` (the verdicts themselves), `low30_min=2000&low30_max=50000` (whole copper),
-`min_price_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
+`min_price_min`, `fresh_low_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
 `sold_min=50`, `dos_max=3.5`, `relist_min=2`. Defaults stay off the URL, picks are written in option order
 (canonical), only well-formed values are read back (junk numbers, unknown options, flags other than `1`,
 integers past 2^53 are ignored), and a URL may carry both a preset and a column filter — both apply. The
@@ -360,8 +367,8 @@ writes, never calls out — and every tool answers one JSON-RPC response (`Conte
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `search_items` | `q` (name fragment, case-insensitive, or an exact numeric item id), `demand?` `HIGH\|MED\|LOW`, `kind?` `commodity\|equipment\|other`, `limit?` 1..50 (default 20) | Hits ranked by exact id, then name prefix, then substring (most traded first within each) with min / low30 / 7-day median in copper and `g/s/c`, `vs_7d_pct`, demand, supply, sold/day, and the price verdict; `total` counts every match |
-| `get_item_price` | `item_id` | The full price card: copper + `g/s/c` for min, low30, 7-day and 24-hour medians, and the vendor sell price; `verdict` with its plain-English `verdict_text`; demand, supply, sold/day, days of supply, relist noise; best UTC buy / sell windows; `icon_url`; and `crafts` — the recipes that craft it or spend it as a reagent (best profit first) — when the item has a craft role |
+| `search_items` | `q` (name fragment, case-insensitive, or an exact numeric item id), `demand?` `HIGH\|MED\|LOW`, `kind?` `commodity\|equipment\|other`, `limit?` 1..50 (default 20) | Hits ranked by exact id, then name prefix, then substring (most traded first within each) with min / low30 / the 24 h fresh floor `fresh_low` (`null` when no listing first seen in 24 h or on an older snapshot) / 7-day median in copper and `g/s/c`, `vs_7d_pct`, demand, supply, sold/day, and the price verdict; `total` counts every match |
+| `get_item_price` | `item_id` | The full price card: copper + `g/s/c` for min, low30, the 24 h fresh floor `fresh_low` (`null` when no listing first seen in 24 h or on an older snapshot), 7-day and 24-hour medians, and the vendor sell price; `verdict` with its plain-English `verdict_text`; demand, supply, sold/day, days of supply, relist noise; best UTC buy / sell windows; `icon_url`; and `crafts` — the recipes that craft it or spend it as a reagent (best profit first) — when the item has a craft role |
 | `top_crafts` | `profession?`, `min_skill?` / `max_skill?` (required-skill interval), `min_demand?` `HIGH\|MED\|ALL`, `min_net_copper?`, `include_bop?`, `spec?`, `item_id?` (recipes crafting or spending it, each tagged with its `role`), `limit?` 1..50 | Recipes by net profit descending under the board's honest default gates (BoP hidden; MED / HIGH demand with at least one confident sale, sold/day > 0), each with the output (name joined from `catalog`), skill bands, `boe`, `deposit` (`null` when the exporter never knew it), mat cost / sale price / net profit in copper and `g/s/c`, margin, sold/day, and the reagent breakdown with unit price and `source` (`ah`, `vendor`, `subcraft`); unknown values are `null` |
 | `plan_leveling` | `profession`, `from?` / `to?` (default 1–300), `mode?` `net\|mat_cost`, `sources?` (pattern-source names), `spec?`, `exclude_bop?`, `include_cooldowns?`, `exclude_item_ids?` (plan around these outputs) | The site's [Leveling planner](#leveling-planner): the cheapest skill-up path for one profession — `steps` (each with the recipe, the half-open skill range `[from, to)`, skill bands, `colors`, `skill_up_pct`, `expected_crafts`, mat cost / resale / deposit / net in whole copper and `g/s/c`, `boe`, `pattern_sources`, and the reagents), the `gaps` nothing eligible can gain, `totals`, the `shopping_list` split into `ah` / `vendor` / `subcraft` lines (`need` rounded up, `expected_qty`, unit price, cost), `patterns_needed`, and `left_out` (how many recipes each rule excluded and why) |
 | `find_deals` | `kind?` `buy_resell\|disenchant\|crafts`, `limit?` 1..50 | The `deals` board's rows as exported, best net profit first — one board by `kind`, or the `counts` plus the top rows of all three when omitted |
@@ -467,7 +474,7 @@ functions/_lib/mcp.ts            the read-only MCP tools (search_items, get_item
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip, mcp), admin routes
-src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon columns → null) + the `deals` and `crafts` payload types
+src/types/ah.ts                  schema_version 1 payload types + catalogItems() (optional trailing best_* / median_24h / icon / fresh_low columns → null) + the `deals` and `crafts` payload types
 src/lib/money.ts                 copper ⇄ "16g 00s", "18s 50c", "-2g 10s 05c"; parseMoneyInput reads a filter bound as a person types it (5g, 2g 50s, 1.5g, plain number = gold)
 src/lib/columnFilters.ts         per-column filter engine: money / number / pct / timing / text / select specs, matching, null-last sorting, chip text, bound input parsing, Market URL codec (canonical keys)
 src/lib/floating.ts              placement for the anchored popover and the cursor-following tooltip: clamp + flip inside the viewport (pure geometry)
