@@ -46,14 +46,15 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     best_sell_pct: null,
     median_24h: null,
     icon: null,
+    fresh_low: null,
     ...overrides,
   };
 }
 
 const ITEMS: CatalogItem[] = [
-  makeItem({ item_id: 1, name: "Black Lotus", low30: 100000, min_price: 95000, median_7d: 100000, sell_price: 10, median_24h: 99000, supply: 100, sold_low_day: 50, dos: 2, relist_noise: 0.5, best_buy_hour: 5, best_buy_pct: -10, best_sell_hour: 19, best_sell_pct: 12 }), // FAIR
-  makeItem({ item_id: 2, name: "Thorium Bar", low30: 2000, min_price: 1400, median_7d: 2500, supply: 5000, sold_low_day: 2000, dos: 1.5, relist_noise: 1.2, best_buy_hour: 23, best_buy_pct: -18, best_sell_hour: 2, best_sell_pct: 22 }), // GREAT BUY, bait min
-  makeItem({ item_id: 3, name: "Minor Healing Potion", low30: 5, min_price: 5, median_7d: 5, sell_price: 10, supply: 2000, sold_low_day: 1000, dos: null, relist_noise: null, demand_conf: "MED" }), // INSTANT BUY
+  makeItem({ item_id: 1, name: "Black Lotus", low30: 100000, min_price: 95000, median_7d: 100000, sell_price: 10, median_24h: 99000, fresh_low: 100000, supply: 100, sold_low_day: 50, dos: 2, relist_noise: 0.5, best_buy_hour: 5, best_buy_pct: -10, best_sell_hour: 19, best_sell_pct: 12 }), // FAIR
+  makeItem({ item_id: 2, name: "Thorium Bar", low30: 2000, min_price: 1400, median_7d: 2500, fresh_low: 2000, supply: 5000, sold_low_day: 2000, dos: 1.5, relist_noise: 1.2, best_buy_hour: 23, best_buy_pct: -18, best_sell_hour: 2, best_sell_pct: 22 }), // GREAT BUY, bait min, stale cheap wall
+  makeItem({ item_id: 3, name: "Minor Healing Potion", low30: 5, min_price: 5, median_7d: 5, sell_price: 10, fresh_low: 5, supply: 2000, sold_low_day: 1000, dos: null, relist_noise: null, demand_conf: "MED" }), // INSTANT BUY
   makeItem({ item_id: 4, name: "Worn Shortsword", house_id: 111, is_equippable: 1, low30: 100000, min_price: 100000, median_7d: 77000, supply: 3, sold_low_day: 0.5, dos: 6, relist_noise: 3, demand_conf: "LOW", best_buy_hour: 12, best_buy_pct: -5, best_sell_hour: 12, best_sell_pct: 5 }), // OVERPRICED
   makeItem({ item_id: 5, name: null, quality: "RARE", house_id: 111, is_equippable: 1, low30: 0, min_price: 0, median_7d: null, supply: 0, sold_low_day: 0, dos: null, relist_noise: null, demand_conf: "LOW" }), // no verdict, no price
 ];
@@ -75,7 +76,7 @@ describe("the Market's column definitions", () => {
     const keys = allFilters(MARKET_COLUMNS).map((f) => f.key);
     expect(new Set(keys).size).toBe(keys.length);
     // The Item and Demand columns keep their state on the query itself, so the URL/column codec skips them.
-    expect(keys).toEqual(["search", "verdict", "low30", "min_price", "med7d", "vs7d", "buy", "sell", "supply", "sold", "dos", "relist", "demand"]); // compact URL keys (the 7d-median column's filter is `med7d`)
+    expect(keys).toEqual(["search", "verdict", "low30", "min_price", "fresh_low", "med7d", "vs7d", "buy", "sell", "supply", "sold", "dos", "relist", "demand"]); // compact URL keys (the 7d-median column's filter is `med7d`)
     expect(MARKET_FILTERS.map((f) => f.key)).not.toContain("search");
     expect(MARKET_FILTERS.map((f) => f.key)).not.toContain("demand");
   });
@@ -98,6 +99,16 @@ describe("Market column filters", () => {
     expect(run({ med7d: { min: null, max: 2500 } })).toEqual([2, 3]);
     expect(run({ med7d: { min: null, max: 100000 } })).toEqual([1, 2, 3, 4]); // everything priced; 5 has no baseline → out
     expect(run({ low30: { min: null, max: 0 } })).toEqual([]); // a 0 low30 reads as unpriced (null), so even a 0 max leaves it out
+  });
+
+  test("Fresh Low money range (the 24 h fresh floor): a bound drops the rows without a fresh floor — an older snapshot or no fresh listing", () => {
+    expect(run({ fresh_low: { min: null, max: 100000 } })).toEqual([1, 2, 3]);
+    expect(run({ fresh_low: { min: null, max: 1000 } })).toEqual([3]);
+    expect(run({ fresh_low: { min: 2000, max: null } })).toEqual([1, 2]);
+    expect(run({ fresh_low: { min: null, max: 0 } })).toEqual([]);
+    // Cheapest fresh floor first; the rows without one sort last, by item id (`ids` would re-sort, so read the order raw).
+    expect(filterAndSortCatalog(ITEMS, { ...DEFAULT_CATALOG_QUERY, sortBy: "fresh_low", sortDir: "asc" }).map((i) => i.item_id)).toEqual([3, 2, 1, 4, 5]);
+    expect(filterAndSortCatalog(ITEMS, { ...DEFAULT_CATALOG_QUERY, sortBy: "fresh_low", sortDir: "desc" }).map((i) => i.item_id)).toEqual([1, 2, 3, 4, 5]);
   });
 
   test("percent range on vs 7d: discounts with a negative max, spikes with a positive min", () => {

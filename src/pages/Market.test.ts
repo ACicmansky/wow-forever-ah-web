@@ -54,10 +54,10 @@ afterEach(() => {
 
 test("at zero rows the headers stay mounted and the message sits in the table body", async () => {
   const ui = await renderMarket("?q=zzzz-nothing-matches-this");
-  expect(ui.labels()).toEqual(["Item", "Verdict", "Low30", "Min", "7d Med", "vs 7d", "Best Buy", "Best Sell", "Supply", "Sold/day", "DoS", "Relist", "Demand"]);
-  expect(ui.container.querySelectorAll("thead button.mkt-filter-btn")).toHaveLength(13); // every funnel still there to widen the filter
+  expect(ui.labels()).toEqual(["Item", "Verdict", "Low30", "Min", "Fresh Low", "7d Med", "vs 7d", "Best Buy", "Best Sell", "Supply", "Sold/day", "DoS", "Relist", "Demand"]);
+  expect(ui.container.querySelectorAll("thead button.mkt-filter-btn")).toHaveLength(14); // every funnel still there to widen the filter
   const cell = ui.container.querySelector<HTMLElement>("tbody td.mkt-state-cell")!;
-  expect(cell.getAttribute("colspan")).toBe("14"); // the star column too
+  expect(cell.getAttribute("colspan")).toBe("15"); // the star column too
   expect(cell.textContent).toContain("No items match");
   expect(ui.container.querySelector("tbody tr")).not.toBeNull(); // exactly one body row: the message
   expect(ui.container.querySelectorAll("tbody tr")).toHaveLength(1);
@@ -69,11 +69,11 @@ test("at zero rows the headers stay mounted and the message sits in the table bo
 test("a hidden column leaves the table but keeps filtering; its chip and the Columns count tell the story", async () => {
   window.localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ market: { hidden: ["dos", "relist_noise"], widths: { name: 80, low30: 140 } } }));
   const ui = await renderMarket("?dos_max=0.5");
-  expect(ui.labels()).toEqual(["Item", "Verdict", "Low30", "Min", "7d Med", "vs 7d", "Best Buy", "Best Sell", "Supply", "Sold/day", "Demand"]);
-  expect(ui.container.querySelector("button.mkt-columns-btn")!.textContent).toBe("Columns (10/12)");
+  expect(ui.labels()).toEqual(["Item", "Verdict", "Low30", "Min", "Fresh Low", "7d Med", "vs 7d", "Best Buy", "Best Sell", "Supply", "Sold/day", "Demand"]);
+  expect(ui.container.querySelector("button.mkt-columns-btn")!.textContent).toBe("Columns (11/13)");
   expect(ui.container.querySelector(".mkt-chip")!.textContent).toContain("DoS"); // the filter on the hidden column is still in play
   const headers = [...ui.container.querySelectorAll<HTMLElement>("thead th")];
-  expect(headers).toHaveLength(12); // the star column plus eleven visible ones
+  expect(headers).toHaveLength(13); // the star column plus twelve visible ones
   expect(headers.find((th) => th.textContent!.includes("Min"))!.style.width).toBe("");
   const itemHandle = ui.container.querySelector("thead .mkt-resize")!;
   expect(itemHandle.getAttribute("aria-label")).toBe("Resize Item column");
@@ -81,7 +81,7 @@ test("a hidden column leaves the table but keeps filtering; its chip and the Col
   const rows = [...ui.container.querySelectorAll("tbody tr")];
   expect(rows.length).toBeGreaterThan(0);
   for (const row of rows) {
-    expect(row.querySelectorAll("td")).toHaveLength(12);
+    expect(row.querySelectorAll("td")).toHaveLength(13);
     expect(row.querySelector("td:last-child .mkt-dem")!.textContent).toBe("HIGH");
   }
   // A stored width pins the column through a fixed-width box in its cells (the header follows the column).
@@ -99,6 +99,29 @@ test("every Market row renders its Demand confidence badge", async () => {
   await ui.unmount();
 });
 
+test("the Fresh Low column shows the 24 h floor, — without one, and flags a stale cheap wall in amber with a tooltip", async () => {
+  // Devilsaur Gauntlets: Min 42g, fresh floor 56g — the cheap listing is an older one that has not sold.
+  const stale = await renderMarket("?q=devilsaur");
+  const staleCell = stale.container.querySelector<HTMLElement>("tbody tr td.mkt-stale-floor")!;
+  expect(staleCell.textContent).toBe("56g 00s");
+  expect(staleCell.getAttribute("title")).toBe("Fresh floor is 33% above Min — the cheapest listing is older than 24h (a stale wall)");
+  const cells = [...stale.container.querySelectorAll<HTMLElement>("tbody tr td")];
+  expect(cells[4]!.textContent).toBe("42g 00s"); // Min, unflagged: a stale wall is not bait
+  expect(cells[4]!.className).not.toContain("mkt-stale-floor");
+  await stale.unmount();
+
+  // Thorium Bar: every cheap listing is fresh, so the floor equals Min and nothing is flagged.
+  const fresh = await renderMarket("?q=thorium%20bar");
+  expect(fresh.container.querySelectorAll("tbody tr td.mkt-stale-floor")).toHaveLength(0);
+  expect(fresh.container.querySelectorAll<HTMLElement>("tbody tr td")[5]!.textContent).toBe("26s 05c");
+  await fresh.unmount();
+
+  // Worn Shortsword: no listing first seen in 24 h → —, not a pretend zero.
+  const none = await renderMarket("?q=worn");
+  expect(none.container.querySelectorAll<HTMLElement>("tbody tr td")[5]!.textContent).toBe("—");
+  await none.unmount();
+});
+
 test("Download CSV carries every filtered and sorted row — not just the page — in the table's own order, money in whole copper", async () => {
   const ui = await renderMarket("?q=thorium");
   const button = ui.container.querySelector<HTMLButtonElement>(".mkt-toolbar-actions button")!;
@@ -109,8 +132,8 @@ test("Download CSV carries every filtered and sorted row — not just the page �
   expect(filename).toBe("market.csv");
   expect(header).toEqual(MARKET_CSV_HEADER);
   expect(rows).toEqual([
-    [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
-    [12360, "Thorium Ore", "COM", "COMMON", 55, "FAIR", 2320, 2320, 2450, 2400, -5.3, 3, -10.8, 16, 9.2, 9000, 4210.6, 2.1, 0.21, "HIGH", 125],
+    [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
+    [12360, "Thorium Ore", "COM", "COMMON", 55, "FAIR", 2320, 2320, 2320, 2450, 2400, -5.3, 3, -10.8, 16, 9.2, 9000, 4210.6, 2.1, 0.21, "HIGH", 125],
   ]);
 
   const manyRows = Array.from({ length: 105 }, (_, i) => [

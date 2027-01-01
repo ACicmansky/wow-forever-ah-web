@@ -30,6 +30,7 @@ import {
   presetById,
   qualityClass,
   resetCatalogFilters,
+  staleFloorGapPct,
 } from "../lib/market";
 import { csvFilename, downloadCsv } from "../lib/export";
 import type { CatalogDemandFilter, CatalogKindFilter, CatalogPreset, CatalogQuery, CatalogSortKey, DemandSet } from "../lib/market";
@@ -498,6 +499,8 @@ export function Market() {
                 const name = itemDisplayName(item);
                 const verdict = verdictForItem(item);
                 const minLooksBait = item.low30 > 0 && item.min_price > 0 && item.min_price < item.low30 * BAIT_LOW30_RATIO;
+                // The fresh floor well above Min: the cheap listing is an older, still-unsold wall, not the clearing price.
+                const staleFloor = staleFloorGapPct(item);
                 // One cell per column key; hidden columns are simply not rendered.
                 const cells: Record<(typeof MARKET_COLUMNS)[number]["key"], ReactNode> = {
                   name: (
@@ -528,6 +531,7 @@ export function Market() {
                   ),
                   low30: item.low30 > 0 ? <Money copper={item.low30} /> : "—",
                   min_price: item.min_price > 0 ? <Money copper={item.min_price} /> : "—",
+                  fresh_low: item.fresh_low !== null ? <Money copper={item.fresh_low} /> : "—",
                   median_7d: item.median_7d !== null && item.median_7d > 0 ? <Money copper={item.median_7d} /> : "—",
                   delta_pct:
                     pct !== null ? <span className={deltaClass(pct)}>{formatDeltaPct(pct)}</span> : <span className="muted">—</span>,
@@ -541,10 +545,12 @@ export function Market() {
                 };
                 const cellClass: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
                   min_price: minLooksBait ? "mkt-price-bait" : undefined,
+                  fresh_low: staleFloor !== null ? "mkt-stale-floor" : undefined,
                   relist_noise: item.relist_noise !== null && item.relist_noise >= 2 ? "mkt-churn-high" : undefined,
                 };
                 const cellTitle: Partial<Record<(typeof MARKET_COLUMNS)[number]["key"], string>> = {
                   min_price: minLooksBait ? "Min price is >25% below low30 (possible bait)" : undefined,
+                  fresh_low: staleFloor !== null ? `Fresh floor is ${Math.round(staleFloor)}% above Min — the cheapest listing is older than 24h (a stale wall)` : undefined,
                 };
                 return (
                   <tr key={item.item_id} onClick={(e) => handleRowClick(e, item.item_id)}>

@@ -25,6 +25,7 @@ export type CatalogSortKey =
   | "name"
   | "low30"
   | "min_price"
+  | "fresh_low" // the 24 h fresh floor: cheapest listing first seen in the last 24 h
   | "median_7d"
   | "delta_pct"
   | "supply"
@@ -48,6 +49,7 @@ export const TABLE_SORT_KEYS: readonly CatalogSortKey[] = [
   "verdict",
   "low30",
   "min_price",
+  "fresh_low",
   "median_7d",
   "delta_pct",
   "best_buy_pct",
@@ -64,6 +66,7 @@ export const SORT_LABELS: Record<CatalogSortKey, string> = {
   verdict: "Verdict",
   low30: "Low30",
   min_price: "Min",
+  fresh_low: "Fresh Low",
   median_7d: "7d Med",
   delta_pct: "vs 7d",
   supply: "Supply",
@@ -83,6 +86,7 @@ export const DEFAULT_SORT_DIR: Record<CatalogSortKey, SortDir> = {
   verdict: "asc", // best verdict first
   low30: "asc",
   min_price: "asc",
+  fresh_low: "asc",
   median_7d: "asc",
   delta_pct: "asc",
   supply: "desc",
@@ -241,7 +245,7 @@ export function resetCatalogFilters(query: CatalogQuery): CatalogQuery {
 }
 
 const DEMAND_FILTER_OPTIONS = DEMAND_CONFIDENCES.map((value) => ({ value, label: value }));
-const money = (key: "low30" | "min_price" | "median_7d"): ColumnFilter<CatalogItem> => ({
+const money = (key: "low30" | "min_price" | "fresh_low" | "median_7d"): ColumnFilter<CatalogItem> => ({
   key,
   label: SORT_LABELS[key],
   type: "money",
@@ -285,6 +289,13 @@ export const MARKET_COLUMNS: readonly Column<CatalogItem, MarketColumnKey>[] = [
   },
   { key: "low30", label: SORT_LABELS.low30, hint: "Going price: the depth-weighted low of the live listings — less moved by a single cheap bait listing than Min.", numeric: true, filters: [money("low30")] },
   { key: "min_price", label: SORT_LABELS.min_price, hint: "Cheapest live buyout. Amber when it is over 25% below Low30 — a likely bait listing.", numeric: true, filters: [money("min_price")] },
+  {
+    key: "fresh_low",
+    label: SORT_LABELS.fresh_low,
+    hint: "24h fresh floor — cheapest listing first seen in the last 24h, so a stale unsold wall does not read as the clearing price. — when no listing qualified. Amber when it sits 25% or more above Min: the cheap listing is an older one that has not sold.",
+    numeric: true,
+    filters: [money("fresh_low")],
+  },
   { key: "median_7d", label: SORT_LABELS.median_7d, hint: "Median price over the trailing 7 days: the baseline for vs 7d and the verdict.", numeric: true, filters: [{ ...money("median_7d"), key: "med7d" }] },
   { key: "delta_pct", label: SORT_LABELS.delta_pct, hint: "Low30 vs the 7-day median: negative means cheaper than usual.", numeric: true, filters: [{ key: "vs7d", label: SORT_LABELS.delta_pct, type: "pct", value: deltaPct, hint: "Negative means cheaper than usual: Max -10 means at least 10% below the 7-day median." }] },
   { key: "best_buy_pct", label: SORT_LABELS.best_buy_pct, hint: "The 3-hour window (your local time) when this item is historically cheapest, with its typical discount vs the 7-day median.", numeric: true, filters: [timing("best_buy_pct")] },
@@ -477,6 +488,20 @@ export function vendorAhFloor(sellPrice: number): number {
   return Math.ceil((sellPrice * 100) / 95);
 }
 
+/** The fresh floor must sit at least this far above Min before the gap reads as a stale cheap wall rather than noise. */
+export const STALE_FLOOR_GAP_PCT = 25;
+
+/**
+ * How far the 24 h fresh floor sits above Min, as a percentage, when the gap is notable (`STALE_FLOOR_GAP_PCT` or
+ * more): the cheapest listing is then an older one that has not sold, not the going clearing price. Null without
+ * a fresh floor or a Min (an older snapshot), or when the gap is within the noise.
+ */
+export function staleFloorGapPct(item: Pick<CatalogItem, "min_price" | "fresh_low">): number | null {
+  if (item.fresh_low === null || item.min_price <= 0) return null;
+  const pct = ((item.fresh_low - item.min_price) / item.min_price) * 100;
+  return pct >= STALE_FLOOR_GAP_PCT ? pct : null;
+}
+
 function matchesKind(item: CatalogItem, kind: CatalogKindFilter): boolean {
   switch (kind) {
     case "all":
@@ -503,6 +528,8 @@ function numericValue(item: CatalogItem, key: Exclude<CatalogSortKey, "name">): 
   switch (key) {
     case "min_price":
       return item.min_price > 0 ? item.min_price : null;
+    case "fresh_low":
+      return item.fresh_low; // already null for absent / 0 / non-finite
     case "low30":
       return item.low30 > 0 ? item.low30 : null;
     case "median_7d":
@@ -705,7 +732,7 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 /** Every table column plus the ids and facts a spreadsheet wants; money in whole copper, times in UTC hours. */
 export const MARKET_CSV_HEADER: readonly string[] = [
-  "Item ID", "Item", "Kind", "Quality", "Item Level", "Verdict", "Low30 (copper)", "Min (copper)", "7d Med (copper)", "24h Med (copper)", "vs 7d %",
+  "Item ID", "Item", "Kind", "Quality", "Item Level", "Verdict", "Low30 (copper)", "Min (copper)", "Fresh Low (copper)", "7d Med (copper)", "24h Med (copper)", "vs 7d %",
   "Best Buy Hour (UTC)", "Best Buy % vs 7d", "Best Sell Hour (UTC)", "Best Sell % vs 7d", "Supply", "Sold/day", "DoS", "Relist", "Demand", "Vendor Sell (copper)",
 ];
 
@@ -723,6 +750,7 @@ export function marketCsvRows(items: readonly CatalogItem[]): CsvCell[][] {
       verdictForItem(item),
       money(item.low30),
       money(item.min_price),
+      money(item.fresh_low),
       money(item.median_7d),
       money(item.median_24h),
       pct(deltaPct(item)),

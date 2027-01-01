@@ -88,6 +88,10 @@ export const CATALOG_COLS = [
   // Optional trailing 24 h reference + Blizzard icon (same tail rule): an older snapshot lacks both.
   "median_24h", // exact median of min_price over the trailing 24 h priced bars; null without one
   "icon", // Blizzard render CDN stem ("132889") or full render.worldofwarcraft.com URL; null until backfilled
+  // Optional trailing stale-aware floor (same tail rule): the newest bar's cheapest unit buyout over only the
+  // listings first seen within the last 24 h, so stale unsold walls do not read as the clearing price. null when
+  // no listing qualified; `min_price` and `low30` still include older listings.
+  "fresh_low",
 ] as const;
 
 export type CatalogCol = (typeof CATALOG_COLS)[number];
@@ -123,6 +127,7 @@ export interface CatalogItem {
   best_sell_pct: number | null;
   median_24h: number | null; // absent (older snapshot) or unpriced → null
   icon: string | null; // resolve with `resolveIconUrl` (src/lib/icons.ts); "" (no icon) → null there
+  fresh_low: number | null; // absent (older snapshot), 0, or no fresh listing → null; otherwise ≥ min_price
 }
 
 export interface CatalogPayload {
@@ -141,7 +146,10 @@ const OPTIONAL_COLS = new Set<string>([
   "best_sell_pct",
   "median_24h",
   "icon",
-]);
+]); // `fresh_low` is optional too, but normalised by `freshLow` below (0 and non-finite cells also read as null)
+
+/** A `fresh_low` cell as a price: absent (older snapshot), 0 (none qualified), or non-finite all read as null — never a pretend floor. */
+const freshLow = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
 
 /** Typed view of every catalog row (trusted: it comes from our own exporter, so values are not re-validated). */
 export function catalogItems(payload: CatalogPayload): CatalogItem[] {
@@ -151,7 +159,7 @@ export function catalogItems(payload: CatalogPayload): CatalogItem[] {
       Object.fromEntries(
         CATALOG_COLS.map((col) => {
           const value = row[index.get(col) ?? -1];
-          return [col, OPTIONAL_COLS.has(col) ? (value ?? null) : value];
+          return [col, col === "fresh_low" ? freshLow(value) : OPTIONAL_COLS.has(col) ? (value ?? null) : value];
         }),
       ) as unknown as CatalogItem,
   );

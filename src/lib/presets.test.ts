@@ -42,6 +42,7 @@ function makeItem(overrides: Partial<CatalogItem> = {}): CatalogItem {
     best_sell_pct: null,
     median_24h: null,
     icon: null,
+    fresh_low: null,
     ...overrides,
   };
 }

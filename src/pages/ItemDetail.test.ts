@@ -1,5 +1,5 @@
 /** @vitest-environment happy-dom */
-/** The Item Detail "Craftable" callout: lazy, silent on a missing snapshot or an unknown item, exact on the money. */
+/** The Item Detail "Craftable" callout (lazy, silent on a missing snapshot or an unknown item, exact on the money) and its Fresh Low KPI. */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, createElement as h } from "react";
@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Router } from "../lib/router";
 import { clearMarketCache } from "../lib/market";
-import { CraftableCallout } from "./ItemDetail";
+import { CraftableCallout, ItemDetail } from "./ItemDetail";
 
 const PAYLOAD = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/crafts.json"), "utf8"));
 const CATALOG_JSON = readFileSync(resolve(process.cwd(), "fixtures/catalog.json"), "utf8");
@@ -39,6 +39,65 @@ beforeEach(() => clearMarketCache());
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+});
+
+/** The whole Item Detail page over the catalog plus an empty shard (no bars, no book) — enough for the KPI row. */
+async function renderDetail(itemId: number, catalogJson = CATALOG_JSON) {
+  clearMarketCache();
+  window.history.replaceState(null, "", `/item/${itemId}`);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/market/catalog")) return json(catalogJson);
+      if (url.includes("/api/market/items/")) return json(JSON.stringify({ schema_version: 1, shard: itemId % 16, generated_at: "2026-12-19T18:44:55Z", timestamps: [], cols: [], bars: {}, books: {} }));
+      return new Response("{}", { status: 404 });
+    }),
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(h(Router, null, h(ItemDetail, { id: String(itemId) }))));
+  await act(async () => new Promise((done) => setTimeout(done, 30)));
+  const kpi = (label: string) => [...container.querySelectorAll<HTMLElement>(".mkt-kpi")].find((el) => el.querySelector(".mkt-kpi-label")?.textContent === label);
+  return { container, kpi, unmount: async () => act(async () => root.unmount()) };
+}
+
+test("the Fresh Low (24h) KPI: the floor beside Min, a stale cheap wall spelled out, and — without a fresh listing", async () => {
+  // Devilsaur Gauntlets: Min 42g, fresh floor 56g — the cheap listing is an older one that has not sold.
+  const stale = await renderDetail(15063);
+  const staleKpi = stale.kpi("Fresh Low (24h)")!;
+  expect(staleKpi.querySelector(".mkt-kpi-val")!.textContent).toBe("56g 00s");
+  expect(staleKpi.querySelector(".mkt-kpi-val")!.className).toContain("mkt-stale-floor");
+  expect(staleKpi.querySelector(".mkt-kpi-sub")!.textContent).toBe("+33% vs Min — a stale wall");
+  expect(stale.kpi("Min Price")!.querySelector(".mkt-kpi-sub")!.textContent).toBe("Cheapest buyout"); // a stale wall is not bait
+  // The KPI sits right after Min Price, before the medians.
+  const labels = [...stale.container.querySelectorAll(".mkt-kpi-label")].map((el) => el.textContent);
+  expect(labels.slice(0, 5)).toEqual(["Current Low30", "Min Price", "Fresh Low (24h)", "7d Median", "24h Median"]);
+  await stale.unmount();
+
+  // Thorium Bar: every cheap listing is fresh, so the floor equals Min and nothing is flagged.
+  const fresh = await renderDetail(12359);
+  const freshKpi = fresh.kpi("Fresh Low (24h)")!;
+  expect(freshKpi.querySelector(".mkt-kpi-val")!.textContent).toBe("26s 05c");
+  expect(freshKpi.querySelector(".mkt-kpi-val")!.className).not.toContain("mkt-stale-floor");
+  expect(freshKpi.querySelector(".mkt-kpi-sub")!.textContent).toBe("Cheapest listing first seen in 24 h");
+  await fresh.unmount();
+
+  // Worn Shortsword: no listing first seen in 24 h → —, never a pretend zero.
+  const none = await renderDetail(25);
+  expect(none.kpi("Fresh Low (24h)")!.querySelector(".mkt-kpi-val")!.textContent).toBe("—");
+  expect(none.kpi("Fresh Low (24h)")!.querySelector(".mkt-kpi-sub")!.textContent).toBe("No listing first seen in 24 h");
+  await none.unmount();
+
+  // An older 26-column snapshot renders the same KPI cleanly as —.
+  const older = JSON.parse(CATALOG_JSON) as { cols: string[]; rows: unknown[][] };
+  const olderJson = JSON.stringify({ ...older, cols: older.cols.slice(0, 26), rows: older.rows.map((row) => row.slice(0, 26)) });
+  const legacy = await renderDetail(15063, olderJson);
+  expect(legacy.kpi("Fresh Low (24h)")!.querySelector(".mkt-kpi-val")!.textContent).toBe("—");
+  expect(legacy.kpi("Fresh Low (24h)")!.querySelector(".mkt-kpi-val")!.className).not.toContain("mkt-stale-floor");
+  expect(legacy.kpi("Min Price")!.querySelector(".mkt-kpi-val")!.textContent).toBe("42g 00s"); // the other prices are intact
+  await legacy.unmount();
 });
 
 test("a crafted output: the best recipe's profession, skill, specialization, money, demand and depth, linked to its Crafts focus", async () => {
