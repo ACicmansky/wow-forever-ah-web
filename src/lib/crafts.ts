@@ -295,7 +295,7 @@ const of = <T>(value: (row: T) => number | string | null, desc = false) => ({ va
 /** Filter keys that live on the query itself and have a top-level control; the rest ride `query.columns`. */
 export const SHARED_CRAFT_FILTERS: readonly string[] = ["search", "profession", "skill", "spec", "source"];
 
-/** The board's columns; the Profession / Specialization / Pattern source filters offer the payload's own tables. */
+/** The board's columns; the Profession / Specialization / Pattern source filters offer `meta`'s lookup tables (Specialization omits its filter when `meta.specs` is empty). */
 export function craftsColumns(meta: CraftsMeta): readonly Column<CraftRow, CraftSortKey>[] {
   const options = (values: readonly string[]) => values.map((value) => ({ value, label: craftSourceLabel(value) }));
   return [
@@ -372,9 +372,9 @@ export function craftFilterState(query: CraftsQuery): FilterState {
 
 /**
  * `query` with one header filter changed: the shared keys edit their own control (a select's checkboxes act
- * as a radio: the single pick replaces the current one), the rest land in `query.columns`. Picking another
- * profession drops a specialization it does not have (`specsOf` names each profession's; with every profession
- * shown, or without `specsOf`, any specialization stays a meaningful filter).
+ * as a radio: the single pick replaces the current one), the rest land in `query.columns`. Both `profession`
+ * and `spec` edits drop any specialization the active profession does not have (`specsOf` names each
+ * profession's; with every profession shown, or without `specsOf`, any specialization stays a meaningful filter).
  */
 export function setCraftFilter(query: CraftsQuery, key: string, value: FilterValue | undefined, specsOf?: (profession: string) => readonly string[]): CraftsQuery {
   const replace = (current: string | null, picked: FilterValue | undefined): string | null => {

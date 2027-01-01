@@ -278,8 +278,9 @@ export type CraftMatSource = "ah" | "vendor" | "subcraft";
  * `recipes[i]` of KV key `crafts` (`tools/ah_crafts.py`):
  * `[spell_id, output_item_id, output_qty, prof_idx, req, y, g, gr, cat_idx, quality, item_level, [[reagent_id, qty], ...],
  * pattern_id, source_mask, spec_idx, boe]` — indices into the payload's `professions` / `categories` / `specs`, the
- * skill bands (`req` orange, then yellow / green / gray at `y` / `g` / `gr`), a bit per `sources` kind, and `boe`
- * `1` BoE / commodity, `0` BoP, `-1` unverified. Every unknown is `-1`, never `null`.
+ * skill bands (`req` orange, then yellow / green / gray at `y` / `g` / `gr`), a bit per `sources` kind
+ * (`source_mask = 0` with `pattern_id = -1` encodes a standard trainer-taught recipe; see `patternSources` in
+ * `src/lib/leveling.ts`), and `boe` `1` BoE / commodity, `0` BoP, `-1` unverified. Every unknown is `-1`, never `null`.
  */
 export type CraftRecipeRow = [
   spell_id: number,
