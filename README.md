@@ -98,7 +98,7 @@ in the shard, so older snapshots still get a figure.
 listings first seen in the last 24 hours, so a stale unsold wall does not read as the clearing price. **Market** carries
 it as a sortable, money-filterable **Fresh Low** column right after **Min** (and in the CSV export); **Item Detail**
 shows it as a KPI beside **Min Price**. When it sits 25 % or more above Min, the cheap listing is an older one that
-has not sold: the Market cell turns amber with a tooltip, and the KPI reads *+33% vs Min — a stale wall*. Without a
+has not sold: the Market cell turns amber with a tooltip, and the KPI turns amber and reads e.g. *+33% vs Min — a stale wall*. Without a
 fresh listing — or on an older snapshot that predates the column — it renders as `—`.
 
 ## Preset views & shareable URLs
@@ -276,7 +276,7 @@ bare numbers). The Market's **Item** search box and **Demand** segmented bar sta
 
 On **Market** the column filters live in the URL like everything else (`src/lib/columnFilters.ts`):
 `verdict=GREAT+BUY%2CGOOD+BUY` (the verdicts themselves), `low30_min=2000&low30_max=50000` (whole copper),
-`min_price_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
+`min_price_min`, `fresh_low_min`, `med7d_min`, `vs7d_max=-15`, `buy_now=1&buy_has=1&buy_min=-20`, `sell_has=1`, `supply_min=0`,
 `sold_min=50`, `dos_max=3.5`, `relist_min=2`. Defaults stay off the URL, picks are written in option order
 (canonical), only well-formed values are read back (junk numbers, unknown options, flags other than `1`,
 integers past 2^53 are ignored), and a URL may carry both a preset and a column filter — both apply. The
