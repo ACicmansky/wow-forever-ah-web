@@ -8,6 +8,7 @@ import type { Bar, CatalogItem, CatalogPayload, CraftsPayload, DealsPayload, Dem
 import { allFilters, isActiveValue, matchesFilter } from "./columnFilters";
 import type { Column, ColumnFilter, EncodedFilter, FilterState } from "./columnFilters";
 import { exactMedian, inUtcWindow } from "./timing";
+import type { CsvCell } from "./export";
 import { VERDICT_ORDER, effectivePrice, verdictForItem } from "./verdict";
 
 export type CatalogKindFilter = "all" | "commodities" | "equipment" | "other";
@@ -694,4 +695,47 @@ export function deltaClass(pct: number): string {
   if (pct >= 25) return "mkt-delta mkt-delta-high";
   if (pct >= 0.5) return "mkt-delta mkt-delta-warn";
   return "mkt-delta mkt-delta-flat";
+}
+
+// ---------------------------------------------------------------------------
+// CSV export: the filtered / sorted table as a spreadsheet-ready document
+// ---------------------------------------------------------------------------
+
+const round1 = (value: number): number => Math.round(value * 10) / 10;
+
+/** Every table column plus the ids and facts a spreadsheet wants; money in whole copper, times in UTC hours. */
+export const MARKET_CSV_HEADER: readonly string[] = [
+  "Item ID", "Item", "Kind", "Quality", "Item Level", "Verdict", "Low30 (copper)", "Min (copper)", "7d Med (copper)", "24h Med (copper)", "vs 7d %",
+  "Best Buy Hour (UTC)", "Best Buy % vs 7d", "Best Sell Hour (UTC)", "Best Sell % vs 7d", "Supply", "Sold/day", "DoS", "Relist", "Demand", "Vendor Sell (copper)",
+];
+
+/** One CSV row per item under `MARKET_CSV_HEADER` (a missing figure is an empty cell, never a pretend zero). */
+export function marketCsvRows(items: readonly CatalogItem[]): CsvCell[][] {
+  const pct = (value: number | null): number | null => (value === null ? null : round1(value));
+  const money = (value: number | null): number | null => (value !== null && value > 0 ? Math.round(value) : null);
+  return items.map(
+    (item): CsvCell[] => [
+      item.item_id,
+      itemDisplayName(item),
+      itemKind(item),
+      item.quality,
+      item.item_level || null,
+      verdictForItem(item),
+      money(item.low30),
+      money(item.min_price),
+      money(item.median_7d),
+      money(item.median_24h),
+      pct(deltaPct(item)),
+      item.best_buy_hour,
+      pct(item.best_buy_pct),
+      item.best_sell_hour,
+      pct(item.best_sell_pct),
+      item.supply,
+      item.sold_low_day,
+      item.dos,
+      item.relist_noise,
+      item.demand_conf,
+      money(item.sell_price),
+    ],
+  );
 }

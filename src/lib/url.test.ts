@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, demandSet, type CatalogQuery } from "./market";
 import { DEFAULT_CRAFTS_QUERY, type CraftsQuery } from "./crafts";
 import { CRAFTS_FILTERS, type CraftsMeta } from "./crafts";
-import { DEALS_TABS, chartRangePath, craftsItemPath, craftsSearch, dealsPath, marketSearch, parseChartRange, parseCraftsQuery, parseDealsTab, parseMarketQuery, withParam } from "./url";
+import { DEFAULT_LEVELING_QUERY, type LevelingQuery } from "./leveling";
+import { DEALS_TABS, chartRangePath, craftsItemPath, craftsSearch, dealsPath, levelingSearch, marketSearch, parseChartRange, parseCraftsQuery, parseDealsTab, parseLevelingQuery, parseMarketQuery, withParam } from "./url";
 
 const roundTrip = (query: Partial<CatalogQuery>, page = 1) => {
   const state = { query: { ...DEFAULT_CATALOG_QUERY, ...query }, page };
@@ -247,5 +248,60 @@ describe("parseCraftsQuery / craftsSearch (the /crafts board)", () => {
   test("the Item Detail badge links to the recipes that craft or use its item", () => {
     expect(craftsItemPath(15063)).toBe("/crafts?item=15063");
     expect(parseCraftsQuery(craftsItemPath(15063).replace("/crafts", ""), META)).toEqual({ ...DEFAULT_CRAFTS_QUERY, item: 15063 });
+  });
+});
+
+describe("parseLevelingQuery / levelingSearch", () => {
+  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking", "Blacksmithing"], specs: ["Elemental Leatherworking"], sources: ["trainer", "vendor", "drop", "quest"] };
+  const DEFAULT_PROFESSION = "Alchemy";
+  const roundTrip = (patch: Partial<LevelingQuery>) => {
+    const query = { ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION, ...patch };
+    const search = levelingSearch(query, META, DEFAULT_PROFESSION);
+    expect(search.startsWith("?")).toBe(true);
+    expect(parseLevelingQuery(search, META, DEFAULT_PROFESSION), search).toEqual(query);
+    return search;
+  };
+
+  test("the default plan (the first profession, skill 1–300, net of resale, any pattern) is the bare `/leveling`", () => {
+    expect(levelingSearch({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION }, META, DEFAULT_PROFESSION)).toBe("");
+    expect(parseLevelingQuery("", META, DEFAULT_PROFESSION)).toBeNull();
+    expect(parseLevelingQuery("?utm_source=x", META, DEFAULT_PROFESSION)).toBeNull();
+  });
+
+  test("the captain's shareable link round-trips: profession, skill bounds, objective, pattern sources, spec, toggles, skipped recipes", () => {
+    expect(roundTrip({ profession: "Alchemy", from: 150, to: 225, mode: "net" })).toBe("?from=150&to=225");
+    expect(roundTrip({ profession: "Leatherworking", from: 150, to: 225 })).toBe("?prof=Leatherworking&from=150&to=225");
+    expect(roundTrip({ mode: "mat_cost" })).toBe("?mode=mat_cost");
+    expect(roundTrip({ sources: ["trainer", "drop"] })).toBe("?src=trainer%2Cdrop");
+    expect(levelingSearch({ ...DEFAULT_LEVELING_QUERY, profession: "Leatherworking", sources: ["drop", "trainer"] }, META, DEFAULT_PROFESSION)).toBe("?prof=Leatherworking&src=trainer%2Cdrop"); // the payload's own order, however they were ticked
+    expect(roundTrip({ spec: "Elemental Leatherworking" })).toBe("?spec=Elemental+Leatherworking");
+    expect(roundTrip({ excludeBop: true })).toBe("?nobop=1");
+    expect(roundTrip({ includeCooldowns: true })).toBe("?cd=1");
+    // Skipped recipes are written sorted, so the URL is canonical whatever order they were skipped in.
+    expect(levelingSearch({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION, skip: [11, 6] }, META, DEFAULT_PROFESSION)).toBe("?skip=6%2C11");
+    expect(parseLevelingQuery("?skip=6%2C11", META, DEFAULT_PROFESSION)?.skip).toEqual([6, 11]);
+    expect(roundTrip({ profession: "Blacksmithing", from: 1, to: 265, mode: "mat_cost", sources: ["trainer"], spec: null, excludeBop: true, includeCooldowns: true, skip: [1] })).toBe(
+      "?prof=Blacksmithing&to=265&mode=mat_cost&src=trainer&nobop=1&cd=1&skip=1",
+    );
+  });
+
+  test("invalid or unknown values fall back to their defaults instead of failing", () => {
+    expect(parseLevelingQuery("?prof=Necromancy&from=-5&to=1.5&mode=cheapest&src=fishing%2Ctrainer%2Ctrainer&spec=Dragonscale&nobop=true&cd=0&skip=abc%2C-1%2C7%2C7", META, DEFAULT_PROFESSION)).toEqual({
+      ...DEFAULT_LEVELING_QUERY,
+      profession: DEFAULT_PROFESSION,
+      sources: ["trainer"], // the junk source is dropped, the duplicate collapses
+      skip: [7],
+    });
+    expect(parseLevelingQuery("?from=0&to=999999", META, DEFAULT_PROFESSION)).toMatchObject({ from: 1, to: 999 });
+    expect(parseLevelingQuery("?from=200&to=0", META, DEFAULT_PROFESSION)).toMatchObject({ from: 200, to: 1 });
+    expect(parseLevelingQuery("?from=300&to=150", META, DEFAULT_PROFESSION)).toMatchObject({ from: 300, to: 150 }); // never swapped in the URL: the planner runs low → high
+    expect(parseLevelingQuery("?skip=9999999999999999999999", META, DEFAULT_PROFESSION)?.skip).toEqual([]);
+    const parsedSkip = parseLevelingQuery("?skip=7%2C9999999999999999999999", META, DEFAULT_PROFESSION)!;
+    expect(parsedSkip.skip).toEqual([7]);
+    expect(levelingSearch(parsedSkip, META, DEFAULT_PROFESSION)).toBe("?skip=7");
+    expect(parseLevelingQuery("?prof=", META, DEFAULT_PROFESSION)?.profession).toBe(DEFAULT_PROFESSION);
+    expect(parseLevelingQuery("?nope=1", META, DEFAULT_PROFESSION)).toBeNull(); // no leveling key at all: nothing asked for
+    expect(parseLevelingQuery("?prof=Necromancy", META, DEFAULT_PROFESSION)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION }); // a leveling key with junk only is still a leveling URL
+    expect(parseLevelingQuery("?prof=Alchemy", { professions: [], specs: [], sources: [] }, "Cooking")).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: "Cooking" });
   });
 });

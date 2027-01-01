@@ -28,6 +28,7 @@ deployed on Cloudflare Pages + Workers KV (free tier, no credit card).
 | `/`, `/item/:id`, `/login`, `/assets/*`, `/favicon*` | public SPA shell + static files; when `PUBLIC_MARKET` is off, the client redirects `/` and `/item/:id` to `/login` if it has no session |
 | `/deals` (`?tab=buy_resell\|disenchant\|crafts`) | public Deals board (Buy & Resell · Disenchant Flips · Known Crafts); the Known Crafts tab links to the full `/crafts` board. Needs the market to be viewable (public, or a session) |
 | `/crafts` (`?item=<id>` + the filters below) | public **Crafts board**: every tracked recipe priced against the live AH, one deterministic snapshot. Needs the market to be viewable (public, or a session) |
+| `/leveling` (`?prof=&from=&to=&mode=…`) | public **Profession Leveling Planner**: the cheapest skill-up path for a profession over a skill range, with a shopping list — from the crafts snapshot. Needs the market to be viewable (public, or a session) |
 | `/alerts` | public shell, but the page needs a session: signed-out visitors land on `/login?next=/alerts` and return to it (query kept, e.g. `?add=<id>`) after signing in |
 | `/api/auth/login`, `/api/auth/logout`, `/api/auth/session` | public |
 | `/api/market/ops`, `/api/market/catalog`, `/api/market/deals`, `/api/market/crafts`, `/api/market/items/:shard` (0..15), `/api/market/tooltip` | session cookie or a [Bearer token](#bot-access), **unless** `PUBLIC_MARKET=true` (`/api/market/ops` returns only public freshness fields) |
@@ -213,6 +214,33 @@ lazy, non-blocking **Craftable** callout (labelled **Reagent** when no recipe cr
 net, margin, demand and depth cap, and links to `/crafts?item=<id>`. It never waits on the page and is silent when
 there is no snapshot yet (404) or nothing matches.
 
+**Exports and the planner.** The toolbar's **Download CSV (N)** writes every filtered and sorted row under `CRAFT_CSV_HEADER` (ids, bands, sources, binding, money in whole copper, the reagents with their source tags). An expanded row carries its own **Shopping list** bar: **Copy list** (one line per reagent, `qty × name — source`), **Copy Auctionator searches** (one exact-name search per AH reagent, the import shape Auctionator reads), and **Download (CSV)** (the reagent table). **Plan leveling →** opens the [Leveling planner](#leveling-planner) for the picked profession.
+
+## Leveling planner
+
+`/leveling` answers *what is the cheapest way from skill X to Y in this profession, and what do I buy?* from the same `GET /api/market/crafts` snapshot and live prices — `src/lib/leveling.ts`, a pure solver with no fetches shared with the MCP tool [`plan_leveling`](#mcp-endpoint-apimarketmcp), so the page and an agent get the same answer.
+
+**The model.** A recipe craftable at skill `s` (`req ≤ s`) has a skill-up chance by difficulty colour at that point: **orange 100 %**, **yellow** falling linearly from 100 % at `yellow` to 50 % at `green`, **green** from 50 % to 0 at `gray`, gray never (the vanilla rule `chance = (gray − skill) / (gray − yellow)`; coincident thresholds and `-1` bands are guarded). Expected crafts per point = `1 / chance`. Net-loss crafts (`cost ≥ 0`) rank by expected cost per point (`cost / chance`), while profitable crafts (`cost < 0`) rank by `cost × chance` so higher skill-up chance (orange / yellow) beats near-gray green instead of farming paper profit by failing skill-ups; exact ties break by higher chance, lower reagent cost, then snapshot order. Every point is decided on its own and grouped into consecutive **steps** of the same recipe with honest expected totals; a point no eligible recipe can gain is a **gap**, reported as *Skill 170–249 cannot be gained under these filters* with what was left out (*3 unpriced*, *1 bind-on-pickup*, *2 skipped*…).
+
+**The objective.** `mode=net` (default) credits what the output sells for — the board's conservative sale net of the 5 % AH cut, less the expected deposit — but only for an output that really sells (an AH price, MED / HIGH demand with a confident sale, never BoP); everything else costs its full reagents. `mode=mat_cost` pays every craft's full reagent cost. Each reagent costs the cheapest of the AH going price, the base vendor price, or a sub-craft from the same profession (listed as *craft yourself*).
+
+**URL parameters** (`src/lib/url.ts`; defaults are omitted, junk falls back, the URL is rewritten to canonical form):
+
+| Key | Meaning |
+| --- | --- |
+| `prof` | profession (the payload's first one when omitted) |
+| `from`, `to` | skill range, default `1`–`300` (whole points in `1`–`999`; the plan runs from the lower to the higher) |
+| `mode` | `net` (default) \| `mat_cost` |
+| `src` | the pattern sources allowed, comma-separated (all when omitted): `vendor`, `drop`, `quest`, `trainer`, `favor`, `craft`, `fish` |
+| `spec` | a specialization the crafter holds; recipes needing another one are left out |
+| `nobop` | `1` leaves out bind-on-pickup outputs |
+| `cd` | `1` includes transmutations (left out by default: a plan needing twenty is twenty days) |
+| `skip` | recipe indexes planned around with the row's **×** button |
+
+**Reading the plan.** Each step: the skill points it gains, the craft (linked to Item Detail), the colours it passes through, the skill-up odds, the expected crafts, mat cost → resale → net per step, the pattern source and specialization badges, and the **×** to plan around it. The summary line totals the crafts, mats, resale, deposit (when applicable), and net, and carries the exports: **Download plan (CSV)**, **Copy shopping list**, **Copy Auctionator searches**, **Download shopping list (CSV)**. Below, the **shopping list** aggregates every step's reagents per item into *Buy on the Auction House*, *Vendor*, and *Craft yourself (cheaper than buying)* lines — need rounded up from the expected quantity, unit price, cost — followed by a selectable plain-text version (which also lists any non-trainer patterns to pick up). Every export goes through `src/lib/export.ts`: RFC 4180 (quoted fields, doubled quotes, CRLF, a UTF-8 BOM so Excel reads `×` and `→`), and a text cell starting with `=`, `+`, `-`, or `@` is prefixed with `'` so a hostile item name cannot run as a formula — numbers are left alone. The Market board's **Download CSV (N)** writes every filtered and sorted row — not just the current page — the same way (`MARKET_CSV_HEADER`: every column plus ids, verdict, whole-copper prices, UTC hours).
+
+Until the first export writes the `crafts` key the page shows a notice ("Crafts snapshot not yet published") with a **Retry**; any other failure is an alert with the API status.
+
 ## Column filters, chips & hover tooltips
 
 Every column header on **Market**, on all three **Deals** boards, and on **Crafts** sorts on click, and a column with a filter
@@ -335,6 +363,7 @@ writes, never calls out — and every tool answers one JSON-RPC response (`Conte
 | `search_items` | `q` (name fragment, case-insensitive, or an exact numeric item id), `demand?` `HIGH\|MED\|LOW`, `kind?` `commodity\|equipment\|other`, `limit?` 1..50 (default 20) | Hits ranked by exact id, then name prefix, then substring (most traded first within each) with min / low30 / 7-day median in copper and `g/s/c`, `vs_7d_pct`, demand, supply, sold/day, and the price verdict; `total` counts every match |
 | `get_item_price` | `item_id` | The full price card: copper + `g/s/c` for min, low30, 7-day and 24-hour medians, and the vendor sell price; `verdict` with its plain-English `verdict_text`; demand, supply, sold/day, days of supply, relist noise; best UTC buy / sell windows; `icon_url`; and `crafts` — the recipes that craft it or spend it as a reagent (best profit first) — when the item has a craft role |
 | `top_crafts` | `profession?`, `min_skill?` / `max_skill?` (required-skill interval), `min_demand?` `HIGH\|MED\|ALL`, `min_net_copper?`, `include_bop?`, `spec?`, `item_id?` (recipes crafting or spending it, each tagged with its `role`), `limit?` 1..50 | Recipes by net profit descending under the board's honest default gates (BoP hidden; MED / HIGH demand with at least one confident sale, sold/day > 0), each with the output (name joined from `catalog`), skill bands, `boe`, `deposit` (`null` when the exporter never knew it), mat cost / sale price / net profit in copper and `g/s/c`, margin, sold/day, and the reagent breakdown with unit price and `source` (`ah`, `vendor`, `subcraft`); unknown values are `null` |
+| `plan_leveling` | `profession`, `from?` / `to?` (default 1–300), `mode?` `net\|mat_cost`, `sources?` (pattern-source names), `spec?`, `exclude_bop?`, `include_cooldowns?`, `exclude_item_ids?` (plan around these outputs) | The site's [Leveling planner](#leveling-planner): the cheapest skill-up path for one profession — `steps` (each with the recipe, the half-open skill range `[from, to)`, skill bands, `colors`, `skill_up_pct`, `expected_crafts`, mat cost / resale / deposit / net in whole copper and `g/s/c`, `boe`, `pattern_sources`, and the reagents), the `gaps` nothing eligible can gain, `totals`, the `shopping_list` split into `ah` / `vendor` / `subcraft` lines (`need` rounded up, `expected_qty`, unit price, cost), `patterns_needed`, and `left_out` (how many recipes each rule excluded and why) |
 | `find_deals` | `kind?` `buy_resell\|disenchant\|crafts`, `limit?` 1..50 | The `deals` board's rows as exported, best net profit first — one board by `kind`, or the `counts` plus the top rows of all three when omitted |
 
 Amounts are integer copper (10000 = 1 gold); every `*_copper` field rides with a `g/s/c` string. Unknown tool →
@@ -377,6 +406,8 @@ curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0"
 curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"top_crafts","arguments":{"profession":"Leatherworking","min_skill":250,"max_skill":300}}}'
+curl -s $MCP -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"plan_leveling","arguments":{"profession":"Leatherworking","from":250,"to":300}}}'
 ```
 
 The same server runs locally with `npm run dev:edge` once the KV keys are seeded (see below) at `http://localhost:8788/api/market/mcp`.
@@ -404,7 +435,7 @@ wrangler kv key put ops --path <file.json.gz> --binding AH_KV --local   # seed s
 
 ```sh
 npm run typecheck      # tsc over src/ and functions/ (separate tsconfigs: DOM vs workers-types)
-npm test               # vitest: middleware/auth, KV routes (incl. deals + crafts), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, crafts engine + URL codec, UI (SSR + happy-dom), Market / Deals / Crafts / Item Detail pages (happy-dom), router/API, money, mock API, MCP endpoint
+npm test               # vitest: middleware/auth, KV routes (incl. deals + crafts), config write, alert rules, market, presets, URL state, verdicts, starred, icons, timing, column filters (engine + URL codec), table prefs, floating placement, deals columns, crafts engine + URL codec, leveling solver + URL codec + page, CSV export, UI (SSR + happy-dom), Market / Deals / Crafts / Item Detail pages (happy-dom), router/API, money, mock API, MCP endpoint
 npm run build          # dist/ (what Pages deploys)
 ```
 
@@ -432,7 +463,7 @@ Only a Pages project without a top-level `404.html` serves `index.html` for SPA 
 functions/_middleware.ts        auth boundary (route classes above): cookie session, or a scoped Bearer token
 functions/_lib/auth.ts           HMAC session cookie, constant-time password/token check, public-market switch, JSON helper
 functions/_lib/kv.ts             gzip pass-through from KV (encodeBody: "manual") + readGzipJson (DecompressionStream) for the keys the Worker must parse
-functions/_lib/mcp.ts           the read-only MCP tools (search_items, get_item_price, top_crafts, find_deals) over catalog / crafts / deals: 60s per-isolate cache, argument validation, in-place row scans, g/s/c helpers
+functions/_lib/mcp.ts            the read-only MCP tools (search_items, get_item_price, top_crafts, plan_leveling, find_deals) over catalog / crafts / deals: 60s per-isolate cache, argument validation, in-place row scans, g/s/c helpers
 functions/_lib/ops.ts            public freshness allow-list redactor for GET /api/market/ops (shared by edge, mock, UI)
 functions/_lib/config-validation.ts  config:alerts validation + optimistic-lock write prep incl. actor validation and updated_by stamping (shared by edge, mock, UI, tests)
 functions/api/...                auth, market (ops, catalog, deals, crafts, items/:shard, tooltip, mcp), admin routes
@@ -443,11 +474,13 @@ src/lib/floating.ts              placement for the anchored popover and the curs
 src/lib/tablePrefs.ts            per-table column preferences (hidden columns, custom widths) in localStorage `faht_web_table_prefs_v1`, fail-safe with session-memory fallback
 src/lib/timing.ts                Best Time to Buy & Sell: hourly medians, window search, local-time labels, exact median (pure, no DOM)
 src/lib/api.ts                   fetch wrapper (401 → /login?next=…), session/ops/crafts calls
-src/lib/market.ts                cached catalog/shard/deals/crafts fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis
+src/lib/market.ts                cached catalog/shard/deals/crafts fetches + icon base URL, shardForItem, filtering/sorting incl. presets (top-drops, instant-buys, sell-window, high-demand) and starred, vendor floor, 24h median, order-book analysis, CSV export rows
 src/lib/deals.ts                 Deals columns per board: labels, hover hints, sort and filter specs + the % formatter
-src/lib/crafts.ts                Crafts board engine: payload ⇄ typed CraftRow join with the catalog, the honest default gates, filters / sort / columns / chips, money and skill-band helpers (pure, no fetches)
+src/lib/crafts.ts                Crafts board engine: payload ⇄ typed CraftRow join with the catalog, the honest default gates, filters / sort / columns / chips, money and skill-band helpers, the board's CSV rows and the single-craft shopping list (pure, no fetches)
+src/lib/leveling.ts              the Profession Leveling Planner's solver: recipes in the solver's shape, skill-up odds, the cheapest-path plan with steps / gaps / shopping list / patterns, and its CSV rows (pure; shared with the `plan_leveling` MCP tool)
+src/lib/export.ts                RFC 4180 CSV with formula-injection neutralization, Blob-URL download with a data: fallback, and clipboard copy with a textarea fallback
 src/lib/verdict.ts               price verdicts (INSTANT BUY … OVERPRICED; ForeverAHTooltip median thresholds) + the plain-English banner line
-src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals, the Crafts query (?item=, ?prof=, ?skill_min=, ?demand= …) ⇄ /crafts
+src/lib/url.ts                   shareable URL state: Market query ⇄ ?q=&preset=&sort=…, ?range= for the chart, ?tab= for Deals, the Crafts query (?item=, ?prof=, ?skill_min=, ?demand= …) ⇄ /crafts, the Leveling query (?prof=, ?from=, ?to=, ?mode= …) ⇄ /leveling
 src/lib/starred.ts               browser-local starred items (localStorage `faht_web_starred_v1`, fail-safe with session-memory fallback)
 src/lib/icons.ts                 resolveIconUrl: Blizzard render CDN only (stems under icon_base_url), never Wowhead
 src/lib/alerts.ts                /alerts helpers: defaults, live watchlist cap checks, config diffing
@@ -457,9 +490,10 @@ src/components/Money.tsx         copper as gold/silver/copper-tinted spans
 src/components/ItemIcon.tsx      Blizzard item icon with a quality-tinted frame; same-size placeholder when missing or failed
 src/components/StarButton.tsx    the browser-local star toggle (compact row button or labelled on Item Detail)
 src/components/AhCrest.tsx       the Auction House crest (matches public/favicon.svg)
+src/components/CopyButton.tsx    clipboard copy button with transient Copied / Copy failed feedback (uses lib/export.ts)
 src/components/market/           PriceHistoryChart, OrderBookLadder, BestTimesCard (buy/sell windows + 24h strip), VerdictBadge, ColumnHeader (sort + funnel + resize handle), ColumnFilterPopover, ColumnsPicker (hide/show columns), TopScrollbar (synced scrollbar above a wide table), FilterChips, TimingCell, ItemHoverTooltip + ItemTooltipCard, useAnchoredPanel (shared portaled-panel mechanics), useTablePrefs
 src/components/alerts/           WatchlistPanel, RulesPanel, InspectorPanel, SaveBar
-src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL, Craftable callout), Crafts (every tracked recipe priced; honest default view, expandable reagent breakdown), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
+src/pages/                       Market, ItemDetail (verdict banner, 24h median, star, range in the URL, Craftable callout), Crafts (every tracked recipe priced; honest default view, expandable reagent breakdown with its shopping list), Leveling (cheapest skill-up path with shopping list and exports), Deals (Buy & Resell · Disenchant · Crafts), Alerts (Segment 4: watchlist, rules, last-run inspector), Login
 fixtures/                        sample KV payloads for the local mock
 dev/mock-api.ts                  Vite plugin: the local stand-in for the Pages Functions
 ```

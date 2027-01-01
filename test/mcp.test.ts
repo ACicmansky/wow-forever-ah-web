@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import catalogFixture from "../fixtures/catalog.json";
 import craftsFixture from "../fixtures/crafts.json";
 import dealsFixture from "../fixtures/deals.json";
@@ -98,10 +98,10 @@ test("notifications get no response: 202 with an empty body, known or not; a not
   expect(await read(withId)).toEqual({ jsonrpc: "2.0", id: 9, error: { code: -32601, message: "Method not found: notifications/initialized" } });
 });
 
-test("tools/list names the four read-only tools with object schemas that allow no stray keys", async () => {
+test("tools/list names the five read-only tools with object schemas that allow no stray keys", async () => {
   const res = await request(live(), { jsonrpc: "2.0", id: 1, method: "tools/list" });
   const { result } = await read(res);
-  expect(result.tools.map((tool: any) => tool.name)).toEqual(["search_items", "get_item_price", "top_crafts", "find_deals"]);
+  expect(result.tools.map((tool: any) => tool.name)).toEqual(["search_items", "get_item_price", "top_crafts", "plan_leveling", "find_deals"]);
   for (const tool of result.tools) {
     expect(tool.description.length, tool.name).toBeGreaterThan(40);
     expect(tool.annotations).toEqual({ readOnlyHint: true });
@@ -122,7 +122,20 @@ test("tools/list names the four read-only tools with object schemas that allow n
     limit: { minimum: 1, maximum: 50 },
   });
   expect(result.tools[2].inputSchema.required).toBeUndefined();
-  expect(result.tools[3].inputSchema.properties).toMatchObject({ kind: { enum: ["buy_resell", "disenchant", "crafts"] }, limit: { minimum: 1, maximum: 50 } });
+  expect(result.tools[3].inputSchema.properties).toMatchObject({
+    profession: { type: "string", minLength: 1, maxLength: 60 },
+    from: { type: "integer", minimum: 1, maximum: 999, default: 1 },
+    to: { type: "integer", minimum: 1, maximum: 999, default: 300 },
+    mode: { enum: ["net", "mat_cost"] },
+    sources: { type: "array", minItems: 1, maxItems: 32, items: { type: "string", minLength: 1, maxLength: 60 } },
+    spec: { type: "string", minLength: 1, maxLength: 60 },
+    exclude_bop: { type: "boolean", default: false },
+    include_cooldowns: { type: "boolean", default: false },
+    exclude_item_ids: { type: "array", minItems: 1, maxItems: 32, items: { type: "integer", minimum: 1 } },
+  });
+  expect(result.tools[3].inputSchema.required).toEqual(["profession"]);
+  expect(result.tools[3].description).toContain("shopping list");
+  expect(result.tools[4].inputSchema.properties).toMatchObject({ kind: { enum: ["buy_resell", "disenchant", "crafts"] }, limit: { minimum: 1, maximum: 50 } });
 });
 
 test("GET, DELETE, and any other method are 405 with Allow: POST — stateless, so there is no stream or session", async () => {
@@ -174,7 +187,7 @@ test("an unknown method is -32601 with the id echoed", async () => {
 
 test("tools/call: an unknown tool, a missing name, or bad arguments are -32602 with a message naming the problem", async () => {
   const cases: [unknown, RegExp][] = [
-    [{ name: "get_price", arguments: { item_id: 1 } }, /Unknown tool "get_price". Available: search_items, get_item_price, top_crafts, find_deals/],
+    [{ name: "get_price", arguments: { item_id: 1 } }, /Unknown tool "get_price". Available: search_items, get_item_price, top_crafts, plan_leveling, find_deals/],
     [{}, /needs params\.name/],
     [{ name: "search_items", arguments: "Thorium" }, /arguments must be an object/],
     [{ name: "find_deals", arguments: null }, /arguments must be an object/],
@@ -191,6 +204,21 @@ test("tools/call: an unknown tool, a missing name, or bad arguments are -32602 w
     [{ name: "top_crafts", arguments: { include_bop: "yes" } }, /include_bop must be a boolean/],
     [{ name: "top_crafts", arguments: { min_net_copper: "10" } }, /min_net_copper must be a finite number/],
     [{ name: "find_deals", arguments: { kind: "vendor" } }, /kind must be one of: buy_resell, disenchant, crafts/],
+    [{ name: "plan_leveling", arguments: {} }, /profession is required/],
+    [{ name: "plan_leveling", arguments: { profession: "  " } }, /profession must not be empty/],
+    [{ name: "plan_leveling", arguments: { profession: 3 } }, /profession must be a string/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", from: 0 } }, /from must be between 1 and 999/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", to: 1000 } }, /to must be between 1 and 999/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", from: 150.5 } }, /from must be an integer/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", mode: "cheapest" } }, /mode must be one of: net, mat_cost/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_bop: "no" } }, /exclude_bop must be a boolean/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: [] } }, /sources must be an array of 1\.\.32 strings/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: "trainer" } }, /sources must be an array of 1\.\.32 strings/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: [7] } }, /sources entries must be strings of 1\.\.60 characters/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: ["ok", ""] } }, /sources entries must be strings of 1\.\.60 characters/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_item_ids: [15407, -1] } }, /exclude_item_ids entries must be integers between 1 and/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_item_ids: ["15407"] } }, /exclude_item_ids entries must be integers between 1 and/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", limit: 5 } }, /unknown argument "limit"; allowed: profession, from, to, mode, sources, spec, exclude_bop, include_cooldowns, exclude_item_ids/],
   ];
   for (const [params, message] of cases) {
     const body = await read(await request(live(), { jsonrpc: "2.0", id: 3, method: "tools/call", params }));
@@ -217,6 +245,7 @@ test("a missing KV key is a clean isError result: dataset not yet published", as
     ["search_items", { q: "x" }, "catalog"],
     ["get_item_price", { item_id: 12359 }, "catalog"],
     ["top_crafts", {}, "crafts"],
+    ["plan_leveling", { profession: "Leatherworking" }, "crafts"],
     ["find_deals", {}, "deals"],
   ] as const) {
     expect(await failure(empty, name, args)).toBe(`dataset not yet published: KV key "${key}" is missing (the hourly export has not run yet)`);
@@ -226,6 +255,7 @@ test("a missing KV key is a clean isError result: dataset not yet published", as
   expect((await data(catalogOnly, "get_item_price", { item_id: 12359 })).crafts).toBeNull();
   expect(await failure(catalogOnly, "top_crafts")).toContain('KV key "crafts" is missing');
   expect(await failure(testEnv({ crafts: CRAFTS_GZ }, { PUBLIC_MARKET: "true" }), "top_crafts")).toContain('KV key "catalog" is missing');
+  expect(await failure(testEnv({ crafts: CRAFTS_GZ }, { PUBLIC_MARKET: "true" }), "plan_leveling", { profession: "Alchemy" })).toContain('KV key "catalog" is missing');
 });
 
 test("search_items: case-insensitive substring, exact id first, most traded first within a tier, totals kept", async () => {
@@ -533,4 +563,175 @@ test("the market gate applies: public with PUBLIC_MARKET=true, otherwise 401 wit
     expect(allowed.status).toBe(200);
     expect(await read(allowed)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
   }
+});
+
+/**
+ * `plan_leveling` is the site's Leveling planner over MCP: the same solver, the same fixtures, so the JSON is the
+ * page's plan. Money is rounded to whole copper for the wire; quantities keep one decimal where they are expected.
+ */
+describe("plan_leveling", () => {
+  test("Leatherworking 1–300 net of resale: the solver's plan as JSON — steps, gaps, totals, the shopping list by source, the patterns", async () => {
+    const plan = await data(live(), "plan_leveling", { profession: "leatherworking" });
+    expect(plan).toMatchObject({ generated_at: craftsFixture.generated_at, profession: "Leatherworking", from: 1, to: 300, mode: "net", skill_points_gained: 120, recipes_usable: 6, left_out: [] });
+    expect(plan.steps.map((step: any) => [step.from, step.to, step.output_item_id, step.spell_id, step.name, step.icon_url])).toEqual([
+      [100, 170, 15472, 19055, "Charger's Belt", null],
+      [250, 275, 15407, 19053, "Cured Rugged Hide", null],
+      [275, 300, 15060, 19067, "Living Leggings", `${ICONS}/133920.jpg`],
+    ]);
+    expect(plan.gaps).toEqual([{ from: 1, to: 100 }, { from: 170, to: 250 }]);
+    // The first step in full: a BoP craft that does not sell (LOW demand) pays its full reagents, every figure in whole copper with a g/s/c twin.
+    expect(plan.steps[0]).toEqual({
+      from: 100,
+      to: 170,
+      spell_id: 19055,
+      output_item_id: 15472,
+      output_qty: 1,
+      name: "Charger's Belt",
+      icon_url: null,
+      profession: "Leatherworking",
+      spec: null,
+      skill: { req: 100, yellow: 120, green: 145, gray: 170 },
+      colors: ["orange", "yellow", "green"],
+      skill_up_pct: { at_from: 100, at_last_point: 2 },
+      expected_crafts: 245,
+      mat_cost_copper: 1225781,
+      mat_cost: "122g 57s 81c",
+      resale_copper: 0,
+      resale: "0c",
+      deposit_copper: 0,
+      deposit: "0c",
+      net_copper: 1225781,
+      net: "122g 57s 81c",
+      boe: false,
+      pattern_sources: ["trainer"],
+      reagents: [
+        { item_id: 4304, name: "Thick Leather", qty: 4, unit_price_copper: 1, unit_price: "1c", source: "ah" },
+        { item_id: 14341, name: "Rugged Thread", qty: 1, unit_price_copper: 5000, unit_price: "50s", source: "vendor" },
+      ],
+    });
+    // A craft that sells credits its resale net of the cut, minus the deposit it forfeits.
+    const leggings = plan.steps[2];
+    expect(leggings).toMatchObject({
+      spec: "Elemental Leatherworking",
+      boe: true,
+      pattern_sources: ["drop"],
+      colors: ["orange"],
+      skill_up_pct: { at_from: 100, at_last_point: 100 },
+      expected_crafts: 25,
+      mat_cost_copper: 32257200,
+      mat_cost: "3225g 72s",
+      resale_copper: 41562500,
+      resale: "4156g 25s",
+      deposit_copper: 68200,
+      deposit: "6g 82s",
+      net_copper: -9237100,
+      net: "-923g 71s",
+    });
+    expect(leggings.reagents).toEqual([
+      { item_id: 8170, name: "Rugged Leather", qty: 20, unit_price_copper: 2, unit_price: "2c", source: "ah" },
+      { item_id: 7078, name: "Essence of Water", qty: 6, unit_price_copper: 210000, unit_price: "21g 00s", source: "ah" },
+      { item_id: 15407, name: "Cured Rugged Hide", qty: 4, unit_price_copper: 5062, unit_price: "50s 62c", source: "subcraft" },
+      { item_id: 14341, name: "Rugged Thread", qty: 2, unit_price_copper: 5000, unit_price: "50s", source: "vendor" },
+    ]);
+    expect(plan.totals).toEqual({
+      expected_crafts: 295,
+      mat_cost_copper: 33609531,
+      mat_cost: "3360g 95s 31c",
+      resale_copper: 41710925,
+      resale: "4171g 09s 25c",
+      deposit_copper: 68200,
+      deposit: "6g 82s",
+      net_copper: -8033194,
+      net: "-803g 31s 94c",
+    });
+    expect(plan.shopping_list).toEqual({
+      ah: [
+        { item_id: 7078, name: "Essence of Water", need: 150, expected_qty: 150, unit_price_copper: 210000, unit_price: "21g 00s", cost_copper: 31500000, cost: "3150g 00s", source: "ah" },
+        { item_id: 8171, name: "Rugged Hide", need: 25, expected_qty: 25, unit_price_copper: 62, unit_price: "62c", cost_copper: 1550, cost: "15s 50c", source: "ah" },
+        { item_id: 8170, name: "Rugged Leather", need: 500, expected_qty: 500, unit_price_copper: 2, unit_price: "2c", cost_copper: 1000, cost: "10s", source: "ah" },
+        { item_id: 4304, name: "Thick Leather", need: 980, expected_qty: 979.8, unit_price_copper: 1, unit_price: "1c", cost_copper: 980, cost: "9s 80c", source: "ah" },
+      ],
+      vendor: [
+        { item_id: 14341, name: "Rugged Thread", need: 320, expected_qty: 320, unit_price_copper: 5000, unit_price: "50s", cost_copper: 1599801, cost: "159g 98s 01c", source: "vendor" },
+      ],
+      subcraft: [
+        { item_id: 15407, name: "Cured Rugged Hide", need: 100, expected_qty: 100, unit_price_copper: 5062, unit_price: "50s 62c", cost_copper: 506200, cost: "50g 62s", source: "subcraft" },
+      ],
+    });
+    expect(plan.patterns_needed).toEqual([{ spell_id: 19067, output_item_id: 15060, name: "Living Leggings", pattern_id: null, sources: ["drop"], spec: "Elemental Leatherworking" }]);
+    // The same plan under mat_cost: nothing is credited for resale, so the 1c leather conversion runs from 250 to 300.
+    const mats = await data(live(), "plan_leveling", { profession: "Leatherworking", mode: "mat_cost" });
+    expect(mats.steps.map((step: any) => [step.from, step.to, step.output_item_id])).toEqual([
+      [100, 170, 15472],
+      [250, 300, 8170],
+    ]);
+    expect(mats.steps[1].resale_copper).toBe(0); // every craft costs its reagents
+    expect(mats.totals.resale).toBe("0c");
+  });
+
+  test("the filters: BoP left out, a specialization held, pattern sources, planning around item ids, a reversed range, and the defaults", async () => {
+    const ids = (plan: any) => plan.steps.map((step: any) => [step.from, step.to, step.output_item_id]);
+    const bop = await data(live(), "plan_leveling", { profession: "Leatherworking", exclude_bop: true });
+    expect(ids(bop)).toEqual([[250, 275, 15407], [275, 300, 15060]]);
+    expect(bop.gaps).toEqual([{ from: 1, to: 250 }]);
+    expect(bop.left_out).toEqual(["1 bind-on-pickup"]);
+    // Without the Elemental spec the leggings are out: the hide runs on to 290, then Devilsaur Gauntlets (a drop pattern) take 290–300.
+    const tribal = await data(live(), "plan_leveling", { profession: "Leatherworking", spec: "tribal leatherworking" });
+    expect(ids(tribal)).toEqual([
+      [100, 170, 15472],
+      [250, 290, 15407],
+      [290, 300, 15063],
+    ]);
+    expect(tribal.gaps).toEqual([{ from: 1, to: 100 }, { from: 170, to: 250 }]);
+    expect(tribal.left_out).toEqual(["1 need another specialization"]);
+    expect(tribal.patterns_needed).toEqual([{ spell_id: 19076, output_item_id: 15063, name: "Devilsaur Gauntlets", pattern_id: 15758, sources: ["drop"], spec: null }]);
+    // Only drop patterns: nothing is learnable at 250–274 (the two drops need 275 and 290), and the plan says what was left out.
+    const drops = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["DROP"] });
+    expect(ids(drops)).toEqual([]);
+    expect(drops.gaps).toEqual([{ from: 250, to: 275 }]);
+    expect(drops.left_out).toEqual(["4 need another pattern source"]);
+    // Trainer patterns only, planning around the leather conversion (an unknown id simply matches nothing).
+    const around = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["trainer"], exclude_item_ids: [8170, 999999] });
+    expect(ids(around)).toEqual([[250, 275, 15407]]);
+    expect(around.left_out).toEqual(["3 need another pattern source", "1 skipped"]);
+    const reversed = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 300, to: 250 });
+    expect([reversed.from, reversed.to]).toEqual([250, 300]);
+    expect(ids(reversed)).toEqual(ids(await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 300 })));
+    // Alchemy's only recipe is one orange step at 275; allowing cooldown crafts changes nothing where there are none.
+    const alchemy = await data(live(), "plan_leveling", { profession: "Alchemy" });
+    expect(ids(alchemy)).toEqual([[275, 300, 12361]]);
+    expect(alchemy.gaps).toEqual([{ from: 1, to: 275 }]);
+    expect(ids(await data(live(), "plan_leveling", { profession: "Alchemy", include_cooldowns: true }))).toEqual([[275, 300, 12361]]);
+    // Tailoring's one recipe is unpriced: an empty plan that says why, with nothing to buy.
+    const tailoring = await data(live(), "plan_leveling", { profession: "Tailoring" });
+    expect(tailoring.steps).toEqual([]);
+    expect(tailoring.gaps).toEqual([{ from: 1, to: 300 }]);
+    expect(tailoring.left_out).toEqual(["1 unpriced (a reagent has no AH, vendor, or sub-craft price)"]);
+    expect(tailoring.shopping_list).toEqual({ ah: [], vendor: [], subcraft: [] });
+    expect(tailoring.patterns_needed).toEqual([]);
+    expect(tailoring.totals).toEqual({ expected_crafts: 0, mat_cost_copper: 0, mat_cost: "0c", resale_copper: 0, resale: "0c", deposit_copper: 0, deposit: "0c", net_copper: 0, net: "0c" });
+    expect(tailoring.skill_points_gained).toBe(0);
+    // Deduplication: the same source named twice is one restriction.
+    expect(ids(await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["drop", "DROP", "trainer"] }))).toEqual([[250, 275, 8170]]);
+  });
+
+  test("an unknown profession, spec, or pattern source is an isError listing the board's own options", async () => {
+    expect(await failure(live(), "plan_leveling", { profession: "Jewelcrafting" })).toBe('Unknown profession "Jewelcrafting". Available: Alchemy, Blacksmithing, Cooking, Enchanting, Engineering, First Aid, Leatherworking, Tailoring.');
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking.');
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", sources: ["npc"] })).toBe('Unknown pattern source "npc". Available: vendor, drop, quest, trainer, favor, craft, fish.');
+  });
+
+  test("reads the crafts and catalog keys once per call while cached, and nothing from deals", async () => {
+    const reads: string[] = [];
+    const kv = {
+      get: (key: string) => {
+        reads.push(key);
+        return Promise.resolve((key === "catalog" ? CATALOG_GZ : key === "crafts" ? CRAFTS_GZ : null) as ArrayBuffer | null);
+      },
+    } as unknown as KVNamespace;
+    const env: Env = { AH_KV: kv, PUBLIC_MARKET: "true" };
+    expect((await data(env, "plan_leveling", { profession: "Tailoring" })).steps).toEqual([]);
+    expect((await data(env, "plan_leveling", { profession: "Cooking" })).recipes_usable).toBe(0);
+    expect(reads.sort()).toEqual(["catalog", "crafts"]);
+  });
 });

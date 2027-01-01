@@ -3,12 +3,14 @@
  * over the live `catalog`, `crafts`, and `deals` KV keys. Parsed payloads are cached per isolate for 60s (the
  * Worker's only parsed KV reads besides `ops`), scanned in place, and materialized only for the rows returned.
  * Money is integer copper; every `*_copper` field rides with a `g/s/c` string. No writes, no external calls.
+ * `plan_leveling` shares its solver with the web page (`src/lib/leveling.ts`), so both answer the same way.
  */
 import { InvalidKvPayload, readGzipJson } from "./kv";
 import type { CatalogPayload, CraftEvalRow, CraftsPayload, DealsPayload, DemandConfidence } from "../../src/types/ah";
 import { formatMoney } from "../../src/lib/money";
 import { DEFAULT_ICON_BASE_URL, resolveIconUrl } from "../../src/lib/icons";
 import { describeVerdict, verdictFor, verdictPct, type Verdict } from "../../src/lib/verdict";
+import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, MAX_SKILL_POINT, levelingRecipes, needOf, planLeveling as solveLeveling, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
 
 export type Json = Record<string, unknown>;
 type CatalogRow = unknown[];
@@ -30,13 +32,15 @@ export const SERVER_INFO = { name: "wow-forever-ah", version: "1.0.0" };
 export const INSTRUCTIONS =
   "Live WoW Forever auction house prices, profitable crafts, and deals. Prices are integer copper " +
   "(10000 = 1 gold); every *_copper field also has a g/s/c string. Start with search_items to find an item id, " +
-  "then get_item_price for its detail. top_crafts ranks recipes by net profit; find_deals lists the current " +
-  "buy-resell, disenchant, and craft deals. Data refreshes hourly; generated_at is the snapshot time. Read-only.";
+  "then get_item_price for its detail. top_crafts ranks recipes by net profit; plan_leveling finds the cheapest " +
+  "skill-up path for a profession with its shopping list; find_deals lists the current buy-resell, disenchant, " +
+  "and craft deals. Data refreshes hourly; generated_at is the snapshot time. Read-only.";
 
 const UNKNOWN = -1; // the crafts payload's "unknown" marker: never null, never a real zero
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
 const MAX_FILTER_LEN = 60;
+const MAX_LIST_LEN = 32;
 const MAX_SKILL = 9999;
 const KV_CACHE_TTL_MS = 60_000;
 const DEMAND_LEVELS = ["HIGH", "MED", "LOW"] as const satisfies readonly DemandConfidence[];
@@ -132,6 +136,44 @@ class ArgReader {
       return fallback;
     }
     return value;
+  }
+
+  /** An optional list of distinct strings, each 1..`maxItemLen` characters, at most 32 of them; undefined without one. */
+  stringList(key: string, maxItemLen: number): string[] | undefined {
+    const value = this.args[key];
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_LIST_LEN) {
+      this.reject(`${key} must be an array of 1..${MAX_LIST_LEN} strings`);
+      return undefined;
+    }
+    const out: string[] = [];
+    for (const entry of value) {
+      if (typeof entry !== "string" || entry.trim().length === 0 || entry.length > maxItemLen) {
+        this.reject(`${key} entries must be strings of 1..${maxItemLen} characters`);
+        return undefined;
+      }
+      if (!out.includes(entry.trim())) out.push(entry.trim());
+    }
+    return out;
+  }
+
+  /** An optional list of distinct integers in `[min, max]`, at most 32 of them; undefined without one. */
+  intList(key: string, min: number, max: number): number[] | undefined {
+    const value = this.args[key];
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_LIST_LEN) {
+      this.reject(`${key} must be an array of 1..${MAX_LIST_LEN} integers`);
+      return undefined;
+    }
+    const out: number[] = [];
+    for (const entry of value) {
+      if (typeof entry !== "number" || !Number.isInteger(entry) || entry < min || entry > max) {
+        this.reject(`${key} entries must be integers between ${min} and ${max}`);
+        return undefined;
+      }
+      if (!out.includes(entry)) out.push(entry);
+    }
+    return out;
   }
 
   pick<T extends string>(key: string, values: readonly T[]): T | undefined {
@@ -541,6 +583,155 @@ async function topCrafts(args: TopCraftsArgs, kv: KV): Promise<CallToolResult> {
 }
 
 // ---------------------------------------------------------------------------
+// plan_leveling
+// ---------------------------------------------------------------------------
+
+interface PlanLevelingArgs {
+  profession: string;
+  from: number;
+  to: number;
+  mode: LevelingMode;
+  sources?: string[];
+  spec?: string;
+  exclude_bop: boolean;
+  include_cooldowns: boolean;
+  exclude_item_ids?: number[];
+}
+
+const copper = (value: number): number => Math.round(value);
+const pct = (chance: number): number => Math.round(chance * 1000) / 10;
+const itemName = (name: string | null, id: number): string => (name && name.trim().length > 0 ? name : `Item #${id}`);
+
+/** One step of the plan: the recipe, the skill points it gains, the expected crafts, and the money (whole copper). */
+function stepJson(step: LevelingStep): Json {
+  const { recipe } = step;
+  return {
+    from: step.from,
+    to: step.to,
+    spell_id: recipe.spellId === UNKNOWN ? null : recipe.spellId,
+    output_item_id: recipe.outputItemId,
+    output_qty: recipe.outputQty,
+    name: itemName(recipe.name, recipe.outputItemId),
+    icon_url: recipe.icon,
+    profession: recipe.profession || null,
+    spec: recipe.spec || null,
+    skill: { req: known(recipe.req), yellow: known(recipe.yellow), green: known(recipe.green), gray: known(recipe.gray) },
+    colors: [...step.colors],
+    skill_up_pct: { at_from: pct(step.chanceStart), at_last_point: pct(step.chanceEnd) },
+    expected_crafts: round1(step.crafts),
+    mat_cost_copper: copper(step.matCost),
+    mat_cost: formatMoney(copper(step.matCost)),
+    resale_copper: copper(step.resale),
+    resale: formatMoney(copper(step.resale)),
+    deposit_copper: copper(step.deposit),
+    deposit: formatMoney(copper(step.deposit)),
+    net_copper: copper(step.net),
+    net: formatMoney(copper(step.net)),
+    boe: recipe.boe === 1 ? true : recipe.boe === 0 ? false : null,
+    pattern_sources: recipe.sources,
+    reagents: recipe.reagents.map((reagent) => ({
+      item_id: reagent.itemId,
+      name: itemName(reagent.name, reagent.itemId),
+      qty: reagent.qty,
+      unit_price_copper: known(reagent.unitPrice),
+      unit_price: fmt(known(reagent.unitPrice)),
+      source: reagent.source,
+    })),
+  };
+}
+
+/** One shopping-list line: what to buy, rounded up from the expected quantity, at what unit price, costing what. */
+function lineJson(item: ShoppingItem): Json {
+  return {
+    item_id: item.itemId,
+    name: item.name,
+    need: needOf(item.qty),
+    expected_qty: round1(item.qty),
+    unit_price_copper: known(item.unitPrice),
+    unit_price: fmt(known(item.unitPrice)),
+    cost_copper: copper(item.cost),
+    cost: formatMoney(copper(item.cost)),
+    source: item.source,
+  };
+}
+
+async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolResult> {
+  const [crafts, catalog] = await Promise.all([loadCrafts(kv), loadCatalog(kv)]);
+  if (!crafts) return notPublished("crafts");
+  if (!catalog) return notPublished("catalog");
+  // A pick must name a table entry (ignoring case); an unknown one is a usage error, so the options are listed back.
+  const profession = foldMatch(crafts.professions, args.profession);
+  if (profession === undefined) return fail(`Unknown profession "${args.profession}". Available: ${crafts.professions.join(", ") || "none"}.`);
+  const spec = args.spec === undefined ? undefined : foldMatch(crafts.specs, args.spec);
+  if (args.spec !== undefined && spec === undefined) return fail(`Unknown spec "${args.spec}". Available: ${crafts.specs.join(", ") || "none"}.`);
+  const sourceTable = crafts.sources ?? [];
+  const sources: string[] = [];
+  for (const wanted of args.sources ?? []) {
+    const hit = foldMatch(sourceTable, wanted);
+    if (hit === undefined) return fail(`Unknown pattern source "${wanted}". Available: ${sourceTable.join(", ") || "none"}.`);
+    sources.push(hit);
+  }
+  // Names and icons of every output and reagent in one catalog pass, joined the way the boards do it.
+  const ids = new Set<number>();
+  for (const recipe of crafts.recipes) {
+    if (recipe[1] > 0) ids.add(recipe[1]);
+    for (const [reagentId] of recipe[11]) if (reagentId > 0) ids.add(reagentId);
+  }
+  const names = catalogNames(catalog, ids);
+  const recipes = levelingRecipes(crafts, (itemId) => names.get(itemId)?.name ?? null, (itemId) => names.get(itemId)?.icon_url ?? null);
+  const excludedIds = new Set(args.exclude_item_ids ?? []);
+  const plan = solveLeveling(recipes, {
+    profession,
+    from: args.from,
+    to: args.to,
+    mode: args.mode,
+    sources,
+    spec: spec ?? null,
+    excludeBop: args.exclude_bop,
+    includeCooldowns: args.include_cooldowns,
+    skip: recipes.filter((recipe) => excludedIds.has(recipe.outputItemId)).map((recipe) => recipe.index),
+  });
+  return ok({
+    generated_at: crafts.generated_at,
+    profession,
+    from: plan.from,
+    to: plan.to,
+    mode: plan.mode,
+    skill_points_gained: plan.steps.reduce((sum, step) => sum + step.to - step.from, 0),
+    steps: plan.steps.map(stepJson),
+    // Half-open like the steps: a gap `{ from: 170, to: 275 }` covers skill 170 through 274.
+    gaps: plan.gaps.map((gap) => ({ from: gap.from, to: gap.to })),
+    totals: {
+      expected_crafts: round1(plan.totals.crafts),
+      mat_cost_copper: copper(plan.totals.matCost),
+      mat_cost: formatMoney(copper(plan.totals.matCost)),
+      resale_copper: copper(plan.totals.resale),
+      resale: formatMoney(copper(plan.totals.resale)),
+      deposit_copper: copper(plan.totals.deposit),
+      deposit: formatMoney(copper(plan.totals.deposit)),
+      net_copper: copper(plan.totals.net),
+      net: formatMoney(copper(plan.totals.net)),
+    },
+    shopping_list: {
+      ah: plan.shopping.ah.map(lineJson),
+      vendor: plan.shopping.vendor.map(lineJson),
+      subcraft: plan.shopping.subcraft.map(lineJson),
+    },
+    patterns_needed: plan.patterns.map((recipe) => ({
+      spell_id: recipe.spellId === UNKNOWN ? null : recipe.spellId,
+      output_item_id: recipe.outputItemId,
+      name: itemName(recipe.name, recipe.outputItemId),
+      pattern_id: recipe.patternId > 0 ? recipe.patternId : null,
+      sources: recipe.sources,
+      spec: recipe.spec || null,
+    })),
+    recipes_usable: plan.eligible,
+    // How many of the profession's recipes each rule left out, in the solver's own words.
+    left_out: (Object.keys(plan.excluded) as (keyof typeof plan.excluded)[]).filter((reason) => plan.excluded[reason] > 0).map((reason) => `${plan.excluded[reason]} ${EXCLUSION_LABEL[reason]}`),
+  });
+}
+
+// ---------------------------------------------------------------------------
 // find_deals
 // ---------------------------------------------------------------------------
 
@@ -684,6 +875,45 @@ const TOOLS: readonly ToolSpec[] = [
       });
     },
     run: (args, kv) => topCrafts(args, kv),
+  }),
+  tool<PlanLevelingArgs>({
+    name: "plan_leveling",
+    description: "The cheapest skill-up path for one profession over a skill range (default 1–300), from the same solver as the site's Leveling "
+      + "planner: each step names the recipe, the skill points it gains, the expected crafts (orange 100 %, yellow and green falling), and the money; "
+      + "then the aggregated shopping list split into Auction House, vendor, and subcraft lines, the patterns to pick up, and the skill points no "
+      + "eligible recipe can gain (gaps). mode \"net\" (default) credits an output's resale when it has an AH price and proven demand; \"mat_cost\" "
+      + "pays every craft's full reagent cost. Steps and gaps are half-open (from inclusive, to exclusive). " + COPPER,
+    inputSchema: {
+      type: "object",
+      properties: {
+        profession: { ...STRING("Profession as the board names it, e.g. \"Leatherworking\" (case-insensitive)."), minLength: 1, maxLength: MAX_FILTER_LEN },
+        from: { type: "integer", minimum: 1, maximum: MAX_SKILL_POINT, default: DEFAULT_LEVEL_FROM, description: "First skill point to gain (default 1)." },
+        to: { type: "integer", minimum: 1, maximum: MAX_SKILL_POINT, default: DEFAULT_LEVEL_TO, description: "Skill to reach (default 300); the plan runs between the lower and the higher of from / to." },
+        mode: ENUM(LEVELING_MODES, "net = count what the output sells for (default); mat_cost = pay every craft's full reagent cost."),
+        sources: { type: "array", items: { type: "string", minLength: 1, maxLength: MAX_FILTER_LEN }, minItems: 1, maxItems: MAX_LIST_LEN, description: "Only these pattern sources, as the board names them (e.g. [\"trainer\", \"drop\"]); omit for any." },
+        spec: { ...STRING("A specialization the crafter holds, as the board names it (case-insensitive); recipes needing another one are left out."), minLength: 1, maxLength: MAX_FILTER_LEN },
+        exclude_bop: { type: "boolean", description: "Leave out bind-on-pickup outputs (kept by default).", default: false },
+        include_cooldowns: { type: "boolean", description: "Also consider transmutations (left out by default: a plan needing twenty is twenty days).", default: false },
+        exclude_item_ids: { type: "array", items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, minItems: 1, maxItems: MAX_LIST_LEN, description: "Plan around the recipes crafting these output item ids." },
+      },
+      required: ["profession"],
+      additionalProperties: false,
+    },
+    parse: (raw) => {
+      const r = new ArgReader(raw, ["profession", "from", "to", "mode", "sources", "spec", "exclude_bop", "include_cooldowns", "exclude_item_ids"]);
+      return r.finish({
+        profession: r.string("profession", MAX_FILTER_LEN, true),
+        from: r.int("from", 1, MAX_SKILL_POINT, DEFAULT_LEVEL_FROM),
+        to: r.int("to", 1, MAX_SKILL_POINT, DEFAULT_LEVEL_TO),
+        mode: r.pick("mode", LEVELING_MODES) ?? "net",
+        sources: r.stringList("sources", MAX_FILTER_LEN),
+        spec: r.string("spec", MAX_FILTER_LEN, false),
+        exclude_bop: r.boolean("exclude_bop", false),
+        include_cooldowns: r.boolean("include_cooldowns", false),
+        exclude_item_ids: r.intList("exclude_item_ids", 1, Number.MAX_SAFE_INTEGER),
+      });
+    },
+    run: (args, kv) => planLeveling(args, kv),
   }),
   tool<DealsArgs>({
     name: "find_deals",

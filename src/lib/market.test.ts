@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -19,7 +20,10 @@ import {
   trailingMedian24h,
   vendorAhFloor,
   catalogIconBaseUrl,
+  marketCsvRows,
+  MARKET_CSV_HEADER,
 } from "./market";
+import { toCsv } from "./export";
 import { CATALOG_COLS, catalogItems } from "../types/ah";
 import type { Bar, CatalogItem, CatalogPayload, DealsPayload, ItemShardPayload } from "../types/ah";
 
@@ -702,5 +706,29 @@ describe("market UI widgets (SSR smoke)", () => {
     expect(baitHtml).toContain('>5g</span> <span class="money-s">00s</span>');
     expect(baitHtml).toContain("money-g");
     expect(baitHtml).toContain("money-c");
+  });
+});
+
+describe("marketCsvRows: the table as a spreadsheet document", () => {
+  const items = catalogItems(JSON.parse(readFileSync(new URL("../../fixtures/catalog.json", import.meta.url), "utf8")));
+  const thorium = items.find((item) => item.item_id === 12359)!;
+  const sword = items.find((item) => item.item_id === 25)!;
+
+  test("one row per item under the header: ids, the verdict, money in whole copper, times in UTC hours, missing figures empty", () => {
+    expect(MARKET_CSV_HEADER).toHaveLength(21);
+    expect(marketCsvRows([thorium, sword])).toEqual([
+      [12359, "Thorium Bar", "COM", "COMMON", 50, "HIGH", 2616, 2605, 2321, 2311, 12.7, 3, -15.8, 16, 13.9, 7856, 22804.71, 0.3, 0.23, "HIGH", 600],
+      [25, "Worn Shortsword", "EQP", "COMMON", 2, "FAIR", 1000, 985, 1000, 1000, 0, null, null, null, null, 9, 1.88, 4.7, 4, "LOW", 7],
+    ]);
+    // An untraded item has empty money cells, never a pretend zero; a nameless one reads as its `Item #id`.
+    const dead = makeItem({ low30: 0, min_price: 0, median_7d: null, median_24h: null, sell_price: 0, name: null, item_id: 999 });
+    expect(marketCsvRows([dead])[0]).toEqual([999, "Item #999", "COM", "COMMON", 40, null, null, null, null, null, null, null, null, null, null, 50, 25, 2, 0.5, "HIGH", null]);
+  });
+
+  test("the document is RFC 4180 through and through, and an item name cannot run as a formula", () => {
+    const csv = toCsv(MARKET_CSV_HEADER, marketCsvRows([makeItem({ name: '=HYPERLINK("x")', item_id: 7 })]));
+    expect(csv.startsWith("Item ID,Item,Kind,Quality,Item Level,Verdict,Low30 (copper),")).toBe(true);
+    expect(csv).toContain('7,"\'=HYPERLINK(""x"")"'); // neutralized first, then quoted with its quotes doubled
+    expect(csv.endsWith("\r\n")).toBe(true);
   });
 });
