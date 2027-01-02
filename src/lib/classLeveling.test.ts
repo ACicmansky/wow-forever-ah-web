@@ -146,8 +146,39 @@ describe("the merged tiers", () => {
     }
     for (const id of [2456, 9144, 18253]) {
       const tiers = tiersOfItem(id);
+      expect([tiers[0], tiers[3]], `rejuv non-mana ${id}`).toEqual([null, null]);
       for (const idx of [1, 2, 4, 5, 6, 7, 8]) expect(tiers[idx], `rejuv ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
       expect(isConsumableOutput(item(id)), `rejuv consumable ${id}`).toBe(true);
+    }
+    // Soothing and Delightful Drinks across all seven mana classes, absent for Warrior and Rogue.
+    for (const id of [249865, 249866, 249867, 249868, 249869, 249870, 249871, 249872, 249873, 249874, 249875, 249876]) {
+      const tiers = tiersOfItem(id);
+      expect([tiers[0], tiers[3]], `drink non-mana ${id}`).toEqual([null, null]);
+      for (const idx of [1, 2, 4, 5, 6, 7, 8]) expect(tiers[idx], `drink ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
+      expect(isConsumableOutput(item(id)), `drink consumable ${id}`).toBe(true);
+    }
+    // Universal Camping items across all nine classes; Kodo Hide Bag likewise, and non-consumable.
+    for (const id of [279972, 279973, 279978, 279981]) {
+      allPresent(id, `camping ${id}`);
+    }
+    allPresent(5081, "bag 5081");
+    expect(isConsumableOutput(item(5081)), "bag 5081 non-consumable").toBe(false);
+    // Healing Power enchants across all four healers; Off-Hand enchants across all six caster/healer classes; Spirit enchants on casters/hybrids.
+    for (const spellId of [1248459, 1248498, 1248636, 22750, 23802, 25079, 1249058]) {
+      const tiers = tiersOfSpell(spellId);
+      for (const idx of [1, 4, 5, 8]) expect(tiers[idx], `healing power ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
+    }
+    for (const spellId of [1219577, 1219578, 1219579]) {
+      const tiers = tiersOfSpell(spellId);
+      for (const idx of [1, 4, 5, 6, 7, 8]) expect(tiers[idx], `off-hand ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
+    }
+    for (const spellId of [7766, 7859, 13642, 13846, 20009, 13380, 13687, 20024, 20035, 23803]) {
+      const tiers = tiersOfSpell(spellId);
+      for (const idx of [6, 7, 8]) expect(tiers[idx], `spirit ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
+    }
+    for (const spellId of [7766, 7859, 13642, 13846, 20009]) {
+      const tiers = tiersOfSpell(spellId);
+      for (const idx of [4, 5]) expect(tiers[idx], `bracer spirit ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
     }
     // Crystal Infused Bandage follows the bandage ladder; First Aid Curatives cover all nine classes.
     expect(tiersOfItem(23684)).toEqual(["core", "core", "core", "core", "core", "core", "core", "core", "useful"]);
