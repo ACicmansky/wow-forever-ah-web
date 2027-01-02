@@ -8,9 +8,10 @@
  * 50 % to 0 at `gray`, gray never (the vanilla rule `chance = (gray − skill) / (gray − yellow)`, with green the
  * midpoint). Expected crafts per skill point = `1 / chance`. Net-loss crafts (`cost ≥ 0`) rank by expected cost
  * per point (`cost / chance`); profitable crafts (`cost < 0`) rank by `cost × chance` so higher skill-up chance
- * (orange / yellow) beats near-gray green instead of farming paper profit by failing skill-ups. Every skill point
- * is decided on its own — nothing carries between points — grouped into consecutive steps of the same recipe,
- * with honest expected totals (`1 / chance` per point).
+ * (orange / yellow) beats near-gray green instead of farming paper profit by failing skill-ups. Without a class, every
+ * skill point is decided on its own — nothing carries between points (with a class, expected gear copies carry so the
+ * class bonus lasts one or two copies) — grouped into consecutive steps of the same recipe, with honest expected
+ * totals (`1 / chance` per point).
  *
  * The objective. `mat_cost` pays the full reagent cost of every craft. `net` credits what the output sells for
  * (the board's own conservative sale net of the 5 % AH cut, less the expected deposit) — but only for an output
