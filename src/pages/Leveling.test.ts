@@ -224,6 +224,83 @@ test("the controls write the URL: profession, skill range, objective, pattern so
   await ui.unmount();
 });
 
+test("the Class dropdown: Any class by default, a class written to the URL canonically and badged on the steps it prefers, kept across professions, and cleared by Reset filters", async () => {
+  const ui = await renderBoard("?prof=Blacksmithing&class=shaman");
+  const select = ui.$<HTMLSelectElement>('select[aria-label="Class"]')!;
+  expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Any class", "Warrior", "Paladin", "Hunter", "Rogue", "Shaman", "Druid", "Mage", "Warlock", "Priest"]);
+  expect(select.value).toBe("Shaman");
+  expect(ui.url()).toBe("/leveling?prof=Blacksmithing&class=Shaman"); // canonical
+  for (const part of ["A chosen class", "Core", "Useful", "within 25 % of the cheapest craft", "one or two copies of a piece of gear"]) expect(ui.$(".mkt-craft-notes")!.textContent!, part).toContain(part);
+  const badge = (cls: string): HTMLElement | null => ui.$(`.mkt-lvl-table .${cls}`);
+  // Arcanite Skeleton Key is core for a Shaman: the step says why it was chosen, and nothing else in the plan is badged.
+  expect([badge("mkt-lvl-tier-core")!.textContent, badge("mkt-lvl-tier-core")!.getAttribute("title")]).toEqual(["Core", "Core leveling craft for Shaman"]);
+  expect(ui.$$(".mkt-lvl-table .mkt-badge").map((b) => b.textContent)).toEqual(["Core", "Trainer"]);
+  // Useful for a Warrior, nothing to a Mage: the badge follows the class while the plan itself (Blacksmithing's one priced recipe) does not move.
+  await ui.type(select, "Warrior");
+  expect([ui.url(), select.value]).toEqual(["/leveling?prof=Blacksmithing&class=Warrior", "Warrior"]);
+  expect([badge("mkt-lvl-tier-useful")!.textContent, badge("mkt-lvl-tier-useful")!.getAttribute("title"), badge("mkt-lvl-tier-core")]).toEqual(["Useful", "Useful leveling craft for Warrior", null]);
+  expect(ui.plan()).toEqual([["265 → 300", "Arcanite Skeleton Key spell #17192Useful", "orange → yellow", "100% → 82%", "≈ 36"]]);
+  await ui.type(select, "Mage");
+  expect(ui.url()).toBe("/leveling?prof=Blacksmithing&class=Mage");
+  expect(ui.$(".mkt-lvl-tier-core, .mkt-lvl-tier-useful")).toBeNull();
+  expect(ui.step("Arcanite Skeleton Key")).not.toBeNull();
+  // The class is the character's, not the profession's: it survives a profession switch, where a specialization is reset.
+  await ui.type(ui.$<HTMLSelectElement>('select[aria-label="Profession"]')!, "Leatherworking");
+  expect([ui.url(), select.value]).toEqual(["/leveling?prof=Leatherworking&class=Mage", "Mage"]);
+  // Reset filters and Any class both drop it.
+  await ui.click(ui.button("Reset filters"));
+  expect([ui.url(), select.value, ui.button("Reset filters")]).toEqual(["/leveling?prof=Leatherworking", "", null]);
+  await ui.type(select, "Druid");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking&class=Druid");
+  await ui.type(select, "");
+  expect(ui.url()).toBe("/leveling?prof=Leatherworking");
+  await ui.unmount();
+
+  // A shared link with an unknown class drops it.
+  const junk = await renderBoard("?prof=Blacksmithing&class=bogus");
+  expect([junk.url(), junk.$<HTMLSelectElement>('select[aria-label="Class"]')!.value, junk.$(".mkt-lvl-tier-core, .mkt-lvl-tier-useful")]).toEqual(["/leveling?prof=Blacksmithing", "", null]);
+  await junk.unmount();
+  // The Druid's Leatherworking: Living Leggings are core, Cured Rugged Hide is nobody's, and the shopping list says who it is for.
+  const druid = await renderBoard("?prof=Leatherworking&from=250&to=300&class=druid");
+  expect(druid.url()).toBe("/leveling?prof=Leatherworking&from=250&class=Druid");
+  expect(druid.steps().map((row) => [row.querySelector("a.mkt-item-link")!.textContent, row.querySelector(".mkt-lvl-tier-core")?.textContent ?? null])).toEqual([["Cured Rugged Hide", null], ["Living Leggings", "Core"]]);
+  expect(druid.$<HTMLTextAreaElement>("#leveling-shopping-text")!.value.split("\n")[0]).toBe("Shopping list — Leatherworking 250–300 for Druid (net of resale)");
+  await druid.unmount();
+});
+
+test("picking a class switches the plan: a core craft within the cost tolerance takes over from the cheaper neutral one, and Any class hands it back", async () => {
+  // A First Aid snapshot with two priced crafts side by side, neither selling: Arcanite Bar at 80c a point (a stand-in trade good, nobody's craft)
+  // and Minor Healing Potion at 100c — exactly 25 % dearer, and core for every class.
+  const switched: CraftsPayload = {
+    ...PAYLOAD,
+    professions: ["First Aid"],
+    categories: ["Trade Goods", "Healing Potions"],
+    specs: [],
+    recipes: [
+      [17580, 12361, 1, 0, 1, 50, 75, 100, 0, 0, 0, [[12363, 1]], -1, 0, -1, 1],
+      [2337, 118, 1, 0, 1, 50, 75, 100, 1, 0, 0, [[12360, 1]], -1, 0, -1, 1],
+    ],
+    eval: [
+      [17580, 80, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, [[0, 80, 0]]],
+      [2337, 100, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, [[0, 100, 0]]],
+    ],
+  };
+  const ui = await renderBoard("", switched);
+  const select = ui.$<HTMLSelectElement>('select[aria-label="Class"]')!;
+  expect([ui.url(), select.value, ui.step("Arcanite Bar") !== null, ui.step("Minor Healing Potion")]).toEqual(["/leveling", "", true, null]);
+  expect(ui.container.textContent).toContain("2 of 2 recipes usable");
+  await ui.type(select, "Priest");
+  expect(ui.url()).toBe("/leveling?class=Priest");
+  expect([ui.step("Arcanite Bar"), ui.step("Minor Healing Potion") !== null]).toEqual([null, true]);
+  const badge = ui.step("Minor Healing Potion")!.querySelector(".mkt-lvl-tier-core")!;
+  expect([badge.textContent, badge.getAttribute("title")]).toEqual(["Core", "Core leveling craft for Priest"]);
+  // The money is the potion's own 100c a craft, never the discounted rank.
+  expect(ui.steps().map((row) => [...row.querySelectorAll("td")].map((td) => td.textContent))).toEqual([["1 → 100", "Minor Healing Potion spell #2337Core", "orange → yellow → green", "100% → 2%", "≈ 274", "2g 73s 96c", "—", "2g 73s 96c", "Trainer", "×"]]);
+  await ui.type(select, "");
+  expect([ui.url(), ui.step("Arcanite Bar") !== null, ui.step("Minor Healing Potion")]).toEqual(["/leveling", true, null]);
+  await ui.unmount();
+});
+
 test("× plans around a recipe: the next cheapest takes over, the skipped one is marked, and the URL carries the skip", async () => {
   const ui = await renderBoard("?prof=Leatherworking&from=100&to=300");
   expect(ui.plan().map((row) => row[1])).toEqual(["Charger's Belt spell #19055", "Cured Rugged Hide spell #19053", "Living Leggings spell #19067"]);

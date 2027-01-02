@@ -2,9 +2,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { catalogItems, type CraftsPayload } from "../types/ah";
 import {
+  CLASS_CORE_DISCOUNT,
+  CLASS_COST_TOLERANCE,
+  CLASS_USEFUL_DISCOUNT,
   DEFAULT_LEVELING_QUERY,
   EXCLUSIONS,
   LEVELING_CSV_HEADER,
+  MAX_EQUIPPABLE_COPIES,
   SHOPPING_CSV_HEADER,
   UNKNOWN,
   auctionatorLines,
@@ -27,9 +31,11 @@ import {
   specsForProfession,
   patternSources,
   TRAINER,
+  type LevelingPlan,
   type LevelingQuery,
   type LevelingRecipe,
 } from "./leveling";
+import { WOW_CLASSES, type WowClass } from "./classLeveling";
 
 const PAYLOAD = JSON.parse(readFileSync(new URL("../../fixtures/crafts.json", import.meta.url), "utf8")) as CraftsPayload;
 const CATALOG = catalogItems(JSON.parse(readFileSync(new URL("../../fixtures/catalog.json", import.meta.url), "utf8")));
@@ -396,9 +402,9 @@ describe("planLeveling: the Leatherworking sample", () => {
     expect(p.shopping.subcraft.map((item) => [item.itemId, item.qty, item.cost])).toEqual([[15407, 100, 506200]]);
     // The same item bought from two places stays on two lines; an unpriced reagent never gets a line.
     const split = shoppingList([
-      { recipe: recipe(0, { reagents: [{ itemId: 1, qty: 2, unitPrice: 10, source: "ah", name: "A" }] }), from: 1, to: 3, crafts: 2, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1 },
-      { recipe: recipe(1, { reagents: [{ itemId: 1, qty: 1, unitPrice: 8, source: "vendor", name: "A" }] }), from: 3, to: 5, crafts: 2, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1 },
-      { recipe: recipe(2, { reagents: [{ itemId: 2, qty: 1, unitPrice: UNKNOWN, source: null, name: null }] }), from: 5, to: 6, crafts: 1, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1 },
+      { recipe: recipe(0, { reagents: [{ itemId: 1, qty: 2, unitPrice: 10, source: "ah", name: "A" }] }), from: 1, to: 3, crafts: 2, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1, classTier: null },
+      { recipe: recipe(1, { reagents: [{ itemId: 1, qty: 1, unitPrice: 8, source: "vendor", name: "A" }] }), from: 3, to: 5, crafts: 2, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1, classTier: null },
+      { recipe: recipe(2, { reagents: [{ itemId: 2, qty: 1, unitPrice: UNKNOWN, source: null, name: null }] }), from: 5, to: 6, crafts: 1, matCost: 0, resale: 0, deposit: 0, net: 0, colors: ["orange"], chanceStart: 1, chanceEnd: 1, classTier: null },
     ]);
     expect(split).toEqual({
       ah: [{ itemId: 1, name: "A", qty: 4, unitPrice: 10, cost: 40, source: "ah" }],
@@ -520,6 +526,151 @@ describe("planLeveling: ties, cooldowns, and edge shapes", () => {
     expect(p.totals.matCost).toBeCloseTo(p.steps.reduce((sum, s) => sum + s.matCost, 0), 6);
     const covered = [...p.steps.map((s) => s.to - s.from), ...p.gaps.map((g) => g.to - g.from)].reduce((a, b) => a + b, 0);
     expect(covered).toBe(299);
+  });
+});
+
+describe("planLeveling: the class preference", () => {
+  // Real outputs of the merged tiers, so the lookups are the shipped data's and not a mock's.
+  const POTION = 118; // Minor Healing Potion: core for every class, and a consumable
+  const ELIXIR = 2454; // Elixir of Strength: core for a Paladin, only useful for a Druid, and a consumable
+  const LEGGINGS = 15060; // Living Leggings: core for a Druid, a piece of gear
+  const GAUNTLETS = 15063; // Devilsaur Gauntlets: useful for a Paladin, a piece of gear
+  const CRUSADER = 20034; // Enchant Weapon - Crusader: core for a Paladin, a formula with no item output
+  /** A neutral craft (Arcanite Bar is nobody's) costing `copper` a point: orange, mat-cost mode, nothing credited. */
+  const bar = (copper: number, index = 0): LevelingRecipe => recipe(index, { outputItemId: 12361, name: "Arcanite Bar", matCost: copper });
+  const classed = (recipes: readonly LevelingRecipe[], wowClass: WowClass, patch: Partial<LevelingQuery> = {}): LevelingPlan =>
+    planLeveling(recipes, query({ mode: "mat_cost", wowClass, ...patch }));
+  const unclassed = (recipes: readonly LevelingRecipe[], patch: Partial<LevelingQuery> = {}): LevelingPlan => planLeveling(recipes, query({ mode: "mat_cost", ...patch }));
+  /** `[recipe index, from, to, classTier]` per step, then the gaps. */
+  const picked = (p: LevelingPlan) => [p.steps.map((s) => [s.recipe.index, s.from, s.to, s.classTier]), p.gaps];
+  const potion = (index: number, copper: number): LevelingRecipe => recipe(index, { outputItemId: POTION, name: "Minor Healing Potion", matCost: copper });
+
+  test("the knobs are the spec's: a core craft ranks at half its score, a useful one at three quarters, within 25 % of the cheapest craft, for two copies of a piece of gear", () => {
+    expect([CLASS_CORE_DISCOUNT, CLASS_USEFUL_DISCOUNT, CLASS_COST_TOLERANCE, MAX_EQUIPPABLE_COPIES]).toEqual([0.5, 0.25, 0.25, 2]);
+  });
+
+  test("a core or useful craft for the class beats a slightly cheaper neutral one by a ranking discount only — every reported figure stays the craft's own", () => {
+    const cheap = bar(80);
+    const p = classed([cheap, potion(1, 100)], "Paladin", { from: 1, to: 5 }); // 25 % dearer: still within tolerance
+    expect([p.wowClass, picked(p)]).toEqual(["Paladin", [[[1, 1, 5, "core"]], []]]);
+    expect([p.steps[0]!.matCost, p.steps[0]!.resale, p.steps[0]!.net, p.totals.matCost, p.totals.net]).toEqual([400, 0, 400, 400, 400]); // 4 points × 100c: nothing is discounted
+    expect(p.shopping.ah).toEqual([{ itemId: 3371, name: "Empty Vial", qty: 4, unitPrice: 6, cost: 24, source: "ah" }]); // and the list is the potion's own
+    // Without a class the bar wins, exactly as before.
+    expect(picked(unclassed([cheap, potion(1, 100)], { from: 1, to: 5 }))).toEqual([[[0, 1, 5, null]], []]);
+    // Useful is the smaller discount (100c ranks at 75c, still under the 80c bar) and wears its own tier; the step reads the same.
+    const elixir = (index: number, copper: number): LevelingRecipe => recipe(index, { outputItemId: ELIXIR, name: "Elixir of Strength", matCost: copper });
+    const u = classed([cheap, elixir(1, 100)], "Druid", { from: 1, to: 5 });
+    expect([picked(u), u.steps[0]!.matCost]).toEqual([[[[1, 1, 5, "useful"]], []], 400]);
+  });
+
+  test("the cost guardrail: more than 25 % dearer than the cheapest craft at that point, a class craft is passed over for the neutral one — no gap, nothing made ineligible", () => {
+    const at = (copper: number) => classed([bar(80), potion(1, copper)], "Paladin", { from: 1, to: 3 });
+    expect(picked(at(100))).toEqual([[[1, 1, 3, "core"]], []]); // exactly 25 % over 80c: the boundary is inclusive
+    const over = at(101);
+    expect(picked(over)).toEqual([[[0, 1, 3, null]], []]);
+    expect([over.gaps, over.eligible, over.excluded]).toEqual([[], 2, { ...over.excluded }]);
+    // Exactly at the boundary the craft is within tolerance at every skill point, whatever its skill-up chance: the
+    // division by the chance must not let rounding hand scattered points to the neutral craft (100c ÷ 0.99 vs 80c ÷ 0.99 × 1.25).
+    const both = (index: number, outputItemId: number, copper: number): LevelingRecipe => recipe(index, { outputItemId, matCost: copper, yellow: 1, green: 26, gray: 51 });
+    const edge = classed([both(0, 12361, 80), both(1, POTION, 100)], "Paladin", { from: 1, to: 26 });
+    expect(picked(edge)).toEqual([[[1, 1, 26, "core"]], []]);
+    // A class craft that is itself the cheapest needs no tolerance; one that is the only craft is planned whatever it costs.
+    expect(picked(classed([bar(500), potion(1, 100)], "Paladin", { from: 1, to: 3 }))).toEqual([[[1, 1, 3, "core"]], []]);
+    expect(picked(classed([potion(1, 9000)], "Paladin", { from: 1, to: 3 }))).toEqual([[[1, 1, 3, "core"]], []]);
+  });
+
+  test("a profitable point prefers a class craft only while it keeps at least 75 % of the best profit, and never trades that profit for a loss; the money stays plain", () => {
+    /** A craft that sells for floor(1053 × 0.95) = 1000c: 900c of mats nets −100c a craft, 920c nets −80c, 950c nets −50c. */
+    const selling = (index: number, outputItemId: number, matCost: number): LevelingRecipe => recipe(index, { outputItemId, matCost, salePrice: 1053, netProfit: 1000 - matCost });
+    const best = selling(0, 12361, 900);
+    const near = selling(1, POTION, 920); // 80 % of the profit: within tolerance, and × 1.5 outranks it
+    const p = planLeveling([best, near], query({ wowClass: "Paladin", from: 1, to: 4 }));
+    expect(picked(p)).toEqual([[[1, 1, 4, "core"]], []]);
+    expect([p.steps[0]!.matCost, p.steps[0]!.resale, p.steps[0]!.net, p.totals.net]).toEqual([2760, 3000, -240, -240]); // 3 × (920c of mats − 1000c of resale)
+    expect(picked(planLeveling([best, selling(1, POTION, 950)], query({ wowClass: "Paladin", from: 1, to: 4 })))).toEqual([[[0, 1, 4, null]], []]); // half the profit: passed over
+    // The useful tier's smaller boost (× 1.25) ranks −80c exactly with the best −100c: the tie goes to the class craft.
+    expect(picked(planLeveling([best, selling(1, ELIXIR, 920)], query({ wowClass: "Druid", from: 1, to: 4 })))).toEqual([[[1, 1, 4, "useful"]], []]);
+    // A class craft that costs money never beats a profitable one.
+    const loss = recipe(2, { outputItemId: POTION, matCost: 1100, salePrice: 1053, netProfit: -100 });
+    expect(picked(planLeveling([best, loss], query({ wowClass: "Paladin", from: 1, to: 4 })))).toEqual([[[0, 1, 4, null]], []]);
+  });
+
+  test("a free point takes only a free class craft, on the tie-break; a class craft that costs anything loses to a free neutral one", () => {
+    expect(picked(classed([bar(0), potion(1, 0)], "Paladin", { from: 1, to: 2 }))).toEqual([[[1, 1, 2, "core"]], []]);
+    expect(picked(classed([bar(0), potion(1, 1)], "Paladin", { from: 1, to: 2 }))).toEqual([[[0, 1, 2, null]], []]);
+  });
+
+  test("a piece of gear earns the bonus for one or two expected copies only (full, then half); a consumable or an enchant keeps it for every craft", () => {
+    const leggings = recipe(1, { outputItemId: LEGGINGS, name: "Living Leggings", matCost: 120 }); // within 25 % of a 100c craft
+    // Core for a Druid: the full bonus takes point 1 (60c), the halved one point 2 (90c), and from point 3 the plain 120c loses.
+    expect(picked(classed([bar(100), leggings], "Druid", { from: 1, to: 6 }))).toEqual([[[1, 1, 3, "core"], [0, 3, 6, null]], []]);
+    // Useful for a Paladin: the full 25 % discount wins point 1 (90c) and the halved one does not (105c), so point 2 already goes back.
+    const gauntlets = recipe(2, { outputItemId: GAUNTLETS, name: "Devilsaur Gauntlets", matCost: 120 });
+    expect(picked(classed([bar(100), gauntlets], "Paladin", { from: 1, to: 6 }))).toEqual([[[2, 1, 2, "useful"], [0, 2, 6, null]], []]);
+    // A consumable is never capped: the same 120c potion takes every point, and so does an enchant, which has no item to keep.
+    expect(picked(classed([bar(100), potion(1, 120)], "Paladin", { from: 1, to: 6 }))).toEqual([[[1, 1, 6, "core"]], []]);
+    const crusader = recipe(3, { outputItemId: 0, spellId: CRUSADER, name: "Enchant Weapon - Crusader", matCost: 120 });
+    expect(picked(classed([bar(100), crusader], "Paladin", { from: 1, to: 6 }))).toEqual([[[3, 1, 6, "core"]], []]);
+    // The copies are expected crafts (1 ÷ chance): at 60c a point costing 60c → 120c → 124.4c, the leggings are through their bonus by
+    // point 3 even though they are still within tolerance there; the potion at the same price is not.
+    const fading = recipe(1, { outputItemId: LEGGINGS, name: "Living Leggings", matCost: 60, yellow: 1, green: 2, gray: 30 });
+    expect(picked(classed([bar(100), fading], "Druid", { from: 1, to: 4 }))).toEqual([[[1, 1, 3, "core"], [0, 3, 4, null]], []]);
+    expect(picked(classed([bar(100), { ...fading, outputItemId: POTION }], "Druid", { from: 1, to: 4 }))).toEqual([[[1, 1, 4, "core"]], []]);
+    // Gear that comes back later in the plan (the cheapest again on its plain price) is still badged with its tier.
+    expect(picked(classed([{ ...bar(100), yellow: 4, green: 4, gray: 4 }, leggings], "Druid", { from: 1, to: 5 }))).toEqual([
+      [
+        [1, 1, 3, "core"],
+        [0, 3, 4, null],
+        [1, 4, 5, "core"],
+      ],
+      [],
+    ]);
+  });
+
+  test("an exact tie at the discounted score goes to the higher discount, whatever the snapshot order, before the usual chance / cost tie-breaks", () => {
+    // A profitable point: −100c is the best profit. Core at −80c (× 1.5) and useful at −96c (× 1.25) both rank at −120c: core wins.
+    /** A craft selling for floor(1053 × 0.95) = 1000c. */
+    const selling = (index: number, outputItemId: number, matCost: number): LevelingRecipe => recipe(index, { outputItemId, matCost, salePrice: 1053, netProfit: 1000 - matCost });
+    const best = selling(0, 12361, 900);
+    const core = selling(1, POTION, 920);
+    const useful = selling(2, ELIXIR, 904); // useful for a Druid
+    for (const order of [[best, core, useful], [useful, core, best], [core, useful, best]]) {
+      expect(picked(planLeveling(order, query({ wowClass: "Druid", from: 1, to: 2 }))), order.map((r) => r.index).join("")).toEqual([[[1, 1, 2, "core"]], []]);
+    }
+    // Useful over neutral at an equal rank: for a Druid −80c × 1.25 = −100c ties the best profit exactly, and the higher discount wins it.
+    expect(picked(planLeveling([best, selling(1, ELIXIR, 920)], query({ wowClass: "Druid", from: 1, to: 2 })))).toEqual([[[1, 1, 2, "useful"]], []]);
+    // A free point: every free craft ranks at 0c, and the higher discount settles it — core, then useful, then the neutral one.
+    expect(picked(classed([bar(0), potion(1, 0), recipe(2, { outputItemId: ELIXIR, matCost: 0 })], "Druid", { from: 1, to: 2 }))).toEqual([[[1, 1, 2, "core"]], []]);
+    expect(picked(classed([bar(0), recipe(2, { outputItemId: ELIXIR, matCost: 0 })], "Druid", { from: 1, to: 2 }))).toEqual([[[2, 1, 2, "useful"]], []]);
+    // Without a class the plain scores decide, as before.
+    expect(picked(unclassed([bar(80), potion(1, 120), recipe(2, { outputItemId: ELIXIR, matCost: 80 })], { from: 1, to: 2 }))).toEqual([[[0, 1, 2, null]], []]); // 80c = 80c: the snapshot's own order
+  });
+
+  test("no class, no change: the plan carries neither class nor tier, and a class nothing in a plan is relevant for moves nothing but the class it names", () => {
+    expect(DEFAULT_LEVELING_QUERY.wowClass).toBeNull();
+    for (const patch of [{}, { mode: "mat_cost" as const }, { profession: "Blacksmithing" }, { profession: "Leatherworking", from: 100, to: 350, spec: "Tribal Leatherworking", skip: [6] }]) {
+      const p = plan(patch);
+      expect(p.wowClass, JSON.stringify(patch)).toBeNull();
+      expect(p.steps.map((s) => s.classTier), JSON.stringify(patch)).toEqual(p.steps.map(() => null));
+    }
+    // Alchemy's one priced craft, Arcanite Bar, is nobody's: every class plans it exactly as before.
+    const alchemy = planLeveling(RECIPES, query({ profession: "Alchemy" }));
+    for (const wowClass of WOW_CLASSES) expect({ ...planLeveling(RECIPES, query({ profession: "Alchemy", wowClass })), wowClass: null }, wowClass).toEqual(alchemy);
+  });
+
+  test("on the sample: the steps wear the class's tier — Arcanite Skeleton Key is a Shaman's core craft, a Warrior's useful one, nothing to a Mage — while the plan, its eligibility and its money do not move", () => {
+    const plain = planLeveling(RECIPES, query({ profession: "Blacksmithing" }));
+    expect(shoppingListText(plain).split("\n")[0]).toBe("Shopping list — Blacksmithing 1–300 (net of resale)");
+    for (const [wowClass, classTier] of [
+      ["Shaman", "core"],
+      ["Warrior", "useful"],
+      ["Mage", null],
+    ] as const) {
+      const p = planLeveling(RECIPES, query({ profession: "Blacksmithing", wowClass }));
+      expect(p.steps.map((s) => [s.recipe.outputItemId, s.classTier]), wowClass).toEqual([[15872, classTier]]);
+      expect([p.gaps, p.eligible, p.excluded, p.totals], wowClass).toEqual([plain.gaps, plain.eligible, plain.excluded, plain.totals]);
+      expect(shoppingListText(p).split("\n")[0]).toBe(`Shopping list — Blacksmithing 1–300 for ${wowClass} (net of resale)`);
+    }
   });
 });
 

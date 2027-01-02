@@ -11,6 +11,7 @@ import { formatMoney } from "../../src/lib/money";
 import { DEFAULT_ICON_BASE_URL, resolveIconUrl } from "../../src/lib/icons";
 import { describeVerdict, verdictFor, verdictPct, type Verdict } from "../../src/lib/verdict";
 import { DEFAULT_LEVEL_FROM, DEFAULT_LEVEL_TO, EXCLUSION_LABEL, LEVELING_MODES, MAX_SKILL_POINT, levelingRecipes, needOf, planLeveling as solveLeveling, specsForProfession, type LevelingMode, type LevelingStep, type ShoppingItem } from "../../src/lib/leveling";
+import { WOW_CLASSES, parseWowClass, type WowClass } from "../../src/lib/classLeveling";
 
 export type Json = Record<string, unknown>;
 type CatalogRow = unknown[];
@@ -632,6 +633,7 @@ interface PlanLevelingArgs {
   mode: LevelingMode;
   sources?: string[];
   spec?: string;
+  class?: string;
   exclude_bop: boolean;
   include_cooldowns: boolean;
   exclude_item_ids?: number[];
@@ -654,6 +656,7 @@ function stepJson(step: LevelingStep): Json {
     icon_url: recipe.icon,
     profession: recipe.profession || null,
     spec: recipe.spec || null,
+    class_tier: step.classTier,
     skill: { req: known(recipe.req), yellow: known(recipe.yellow), green: known(recipe.green), gray: known(recipe.gray) },
     colors: [...step.colors],
     skill_up_pct: { at_from: pct(step.chanceStart), at_last_point: pct(step.chanceEnd) },
@@ -704,6 +707,8 @@ async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolRes
   const resolvedSpec = resolveSpec(crafts, args.spec, profession);
   if (!resolvedSpec.ok) return resolvedSpec.error;
   const { spec } = resolvedSpec;
+  const wowClass: WowClass | null = args.class === undefined ? null : parseWowClass(args.class);
+  if (args.class !== undefined && wowClass === null) return fail(`Unknown class "${args.class}". Available: ${WOW_CLASSES.join(", ")}.`);
   const sourceTable = crafts.sources ?? [];
   const sources: string[] = [];
   for (const wanted of args.sources ?? []) {
@@ -729,6 +734,7 @@ async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolRes
     spec: spec ?? null,
     excludeBop: args.exclude_bop,
     includeCooldowns: args.include_cooldowns,
+    wowClass,
     skip: recipes.filter((recipe) => excludedIds.has(recipe.outputItemId)).map((recipe) => recipe.index),
   });
   return ok({
@@ -737,6 +743,7 @@ async function planLeveling(args: PlanLevelingArgs, kv: KV): Promise<CallToolRes
     from: plan.from,
     to: plan.to,
     mode: plan.mode,
+    class: plan.wowClass,
     skill_points_gained: plan.steps.reduce((sum, step) => sum + step.to - step.from, 0),
     steps: plan.steps.map(stepJson),
     // Half-open like the steps: a gap `{ from: 170, to: 275 }` covers skill 170 through 274.
@@ -924,7 +931,10 @@ const TOOLS: readonly ToolSpec[] = [
       + "planner: each step names the recipe, the skill points it gains, the expected crafts (orange 100 %, yellow and green falling), and the money; "
       + "then the aggregated shopping list split into Auction House, vendor, and subcraft lines, the patterns to pick up, and the skill points no "
       + "eligible recipe can gain (gaps). mode \"net\" (default) credits an output's resale when it has an AH price and proven demand; \"mat_cost\" "
-      + "pays every craft's full reagent cost. Steps and gaps are half-open (from inclusive, to exclusive). " + COPPER,
+      + "pays every craft's full reagent cost. An optional class (one of the nine WoW Forever classes) prefers crafts that class actually uses while "
+      + "leveling — each step then carries class_tier \"core\" or \"useful\" — as a ranking preference only: within 25 % of the cheapest craft "
+      + "at each skill point, for one or two copies of a piece of gear, with every price and total kept plain and nothing made ineligible. "
+      + "Steps and gaps are half-open (from inclusive, to exclusive). " + COPPER,
     inputSchema: {
       type: "object",
       properties: {
@@ -934,6 +944,7 @@ const TOOLS: readonly ToolSpec[] = [
         mode: ENUM(LEVELING_MODES, "net = count what the output sells for (default); mat_cost = pay every craft's full reagent cost."),
         sources: { type: "array", items: { type: "string", minLength: 1, maxLength: MAX_FILTER_LEN }, minItems: 1, maxItems: MAX_LIST_LEN, description: "Only these pattern sources, as the board names them (e.g. [\"trainer\", \"drop\"]); omit for any." },
         spec: { ...STRING("A specialization the crafter holds, as the board names it (case-insensitive); recipes needing another one are left out."), minLength: 1, maxLength: MAX_FILTER_LEN },
+        class: { ...STRING(`The character's class, one of ${WOW_CLASSES.join(", ")} (case-insensitive): its core and useful leveling crafts are preferred within a 25 % cost tolerance.`), minLength: 1, maxLength: MAX_FILTER_LEN },
         exclude_bop: { type: "boolean", description: "Leave out bind-on-pickup outputs (kept by default).", default: false },
         include_cooldowns: { type: "boolean", description: "Also consider transmutations (left out by default: a plan needing twenty is twenty days).", default: false },
         exclude_item_ids: { type: "array", items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, minItems: 1, maxItems: MAX_LIST_LEN, description: "Plan around the recipes crafting these output item ids." },
@@ -942,7 +953,7 @@ const TOOLS: readonly ToolSpec[] = [
       additionalProperties: false,
     },
     parse: (raw) => {
-      const r = new ArgReader(raw, ["profession", "from", "to", "mode", "sources", "spec", "exclude_bop", "include_cooldowns", "exclude_item_ids"]);
+      const r = new ArgReader(raw, ["profession", "from", "to", "mode", "sources", "spec", "class", "exclude_bop", "include_cooldowns", "exclude_item_ids"]);
       return r.finish({
         profession: r.string("profession", MAX_FILTER_LEN, true),
         from: r.int("from", 1, MAX_SKILL_POINT, DEFAULT_LEVEL_FROM),
@@ -950,6 +961,7 @@ const TOOLS: readonly ToolSpec[] = [
         mode: r.pick("mode", LEVELING_MODES) ?? "net",
         sources: r.stringList("sources", MAX_FILTER_LEN),
         spec: r.string("spec", MAX_FILTER_LEN, false),
+        class: r.string("class", MAX_FILTER_LEN, false),
         exclude_bop: r.boolean("exclude_bop", false),
         include_cooldowns: r.boolean("include_cooldowns", false),
         exclude_item_ids: r.intList("exclude_item_ids", 1, Number.MAX_SAFE_INTEGER),

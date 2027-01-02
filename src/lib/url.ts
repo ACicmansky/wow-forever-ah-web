@@ -26,6 +26,7 @@ import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFil
 import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
 import type { CraftsMeta, CraftsQuery } from "./crafts";
 import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, scopedSpec, type LevelingQuery } from "./leveling";
+import { parseWowClass } from "./classLeveling";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -191,7 +192,7 @@ export function craftsItemPath(itemId: number): string {
   return `/crafts?item=${itemId}`;
 }
 
-const LEVELING_KEYS = new Set(["prof", "from", "to", "mode", "src", "spec", "nobop", "cd", "skip"]);
+const LEVELING_KEYS = new Set(["prof", "from", "to", "mode", "src", "spec", "class", "nobop", "cd", "skip"]);
 
 const uniqueList = (raw: string | null, allowed: readonly string[]): string[] =>
   raw === null ? [] : raw.split(",").filter((value, i, all) => allowed.includes(value) && all.indexOf(value) === i);
@@ -201,7 +202,8 @@ const uniqueList = (raw: string | null, allowed: readonly string[]): string[] =>
  * bare `/leveling`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a
  * profession, specialization, or pattern source it does not list is ignored like any other junk value, and the
  * profession falls back to `defaultProfession` (what the bare URL plans); with `specsOf` (each profession's
- * specializations), a `spec=` the profession does not have is dropped the same way. Skill bounds are clamped to
+ * specializations), a `spec=` the profession does not have is dropped the same way, and so is a `class=` that names
+ * none of the nine classes (a known one is canonicalized, e.g. `paladin` → `Paladin`). Skill bounds are clamped to
  * `[1, MAX_SKILL_POINT]` without swapping; the planner runs low → high.
  */
 export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProfession: string, specsOf?: (profession: string) => readonly string[]): LevelingQuery | null {
@@ -220,6 +222,7 @@ export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProf
     mode: one(params, "mode", LEVELING_MODES, DEFAULT_LEVELING_QUERY.mode),
     sources: uniqueList(params.get("src"), meta.sources),
     spec: scopedSpec(picked(params.get("spec"), meta.specs), profession, specsOf),
+    wowClass: parseWowClass(params.get("class")),
     excludeBop: params.get("nobop") === "1",
     includeCooldowns: params.get("cd") === "1",
     skip: [...new Set((params.get("skip") ?? "").split(",").map(wholeNumber).filter((value): value is number => value !== null))],
@@ -236,6 +239,7 @@ export function levelingSearch(query: LevelingQuery, meta: CraftsMeta, defaultPr
   // The allowed pattern sources in the payload's own order, whatever the order they were ticked in.
   if (query.sources.length > 0) params.set("src", meta.sources.filter((source) => query.sources.includes(source)).join(","));
   if (query.spec) params.set("spec", query.spec);
+  if (query.wowClass) params.set("class", query.wowClass);
   if (query.excludeBop) params.set("nobop", "1");
   if (query.includeCooldowns) params.set("cd", "1");
   if (query.skip.length > 0) params.set("skip", [...query.skip].sort((a, b) => a - b).join(","));

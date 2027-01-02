@@ -16,5 +16,5 @@
     "noFallthroughCasesInSwitch": true,
     "resolveJsonModule": true
   },
-  "include": ["functions", "test", "src/lib/money.ts", "src/lib/money.test.ts", "src/lib/icons.ts", "src/lib/verdict.ts", "src/lib/leveling.ts", "src/types/ah.ts"]
+  "include": ["functions", "test", "src/lib/money.ts", "src/lib/money.test.ts", "src/lib/icons.ts", "src/lib/verdict.ts", "src/lib/leveling.ts", "src/lib/classLeveling.ts", "src/lib/classLevelingData.ts", "src/types/ah.ts"]
 }
