@@ -124,10 +124,42 @@ describe("the merged tiers", () => {
       expect(isConsumableOutput(item(id)), `oil consumable ${id}`).toBe(true);
     }
     // Universal and mana-class Enchanting spells.
-    expect(tiersOfSpell(20025).every((tier) => tier !== null)).toBe(true);
-    for (const spellId of [20008, 20028]) {
+    for (const spellId of [13626, 13700, 13941, 20025]) {
+      expect(tiersOfSpell(spellId).every((tier) => tier !== null), `stats spell ${spellId}`).toBe(true);
+    }
+    for (const spellId of [1248458, 13622, 13822, 20008, 1248661, 7443, 7776, 13607, 13663, 13917, 20028, 7793, 20036, 23804, 1219577, 23801]) {
       const tiers = tiersOfSpell(spellId);
       for (const idx of [1, 4, 5, 6, 7, 8]) expect(tiers[idx], `spell ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
+    }
+    // Spellblasting potions across all mana classes; Dreamless Sleep and Mana Well exclude Warrior and Rogue; Rejuvenation/Wildvine cover all mana users.
+    for (const id of [250932, 250933, 250934, 250935, 250936, 250937]) {
+      const tiers = tiersOfItem(id);
+      expect([tiers[0], tiers[2], tiers[3]], `spellblasting non-mana ${id}`).toEqual([null, null, null]);
+      for (const idx of [1, 4, 5, 6, 7, 8]) expect(tiers[idx], `spellblasting ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
+      expect(isConsumableOutput(item(id)), `spellblasting consumable ${id}`).toBe(true);
+    }
+    for (const id of [12190, 20002, 279956]) {
+      const tiers = tiersOfItem(id);
+      expect([tiers[0], tiers[3]], `mana recovery non-mana ${id}`).toEqual([null, null]);
+      for (const idx of [1, 2, 4, 5, 6, 7, 8]) expect(tiers[idx], `mana recovery ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
+      expect(isConsumableOutput(item(id)), `mana recovery consumable ${id}`).toBe(true);
+    }
+    for (const id of [2456, 9144, 18253]) {
+      const tiers = tiersOfItem(id);
+      for (const idx of [1, 2, 4, 5, 6, 7, 8]) expect(tiers[idx], `rejuv ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
+      expect(isConsumableOutput(item(id)), `rejuv consumable ${id}`).toBe(true);
+    }
+    // Crystal Infused Bandage follows the bandage ladder; First Aid Curatives cover all nine classes.
+    expect(tiersOfItem(23684)).toEqual(["core", "core", "core", "core", "core", "core", "core", "core", "useful"]);
+    expect(isConsumableOutput(item(23684))).toBe(true);
+    for (const id of [19440, 255715, 255719, 255721]) {
+      allPresent(id, `curative ${id}`);
+      expect(isConsumableOutput(item(id)), `curative consumable ${id}`).toBe(true);
+    }
+    // Tailoring reagent bags: present for every class and never consumable.
+    for (const id of [253664, 253667, 253973, 254035, 254079, 254133, 254139]) {
+      allPresent(id, `reagent bag ${id}`);
+      expect(isConsumableOutput(item(id)), `reagent bag non-consumable ${id}`).toBe(false);
     }
   });
 
