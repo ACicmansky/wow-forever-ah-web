@@ -2128,6 +2128,19 @@ a.mkt-item-link:hover {
   background: var(--panel-2);
 }
 
+/* A step preferred for the chosen class: a filled gold badge for a Core craft, an outlined one for a Useful craft */
+.mkt-badge.mkt-lvl-tier-core {
+  background: rgba(212, 165, 72, 0.16);
+  color: var(--gold-bright);
+  border: 1px solid rgba(212, 165, 72, 0.4);
+}
+
+.mkt-badge.mkt-lvl-tier-useful {
+  background: transparent;
+  color: var(--gold);
+  border: 1px solid var(--hairline);
+}
+
 /* The shopping list card: grouped table, copy buttons, and the selectable plain text */
 .mkt-lvl-shopping {
   display: grid;

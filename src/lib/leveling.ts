@@ -16,9 +16,16 @@
  * (the board's own conservative sale net of the 5 % AH cut, less the expected deposit) — but only for an output
  * that really sells: an AH price and proven demand (MED / HIGH with at least one confident sale), never BoP.
  * Everything else costs its full reagent cost, as if kept.
+ *
+ * The class preference. With a `wowClass` the planner favours crafts that class actually uses while leveling (the
+ * verified `core` / `useful` tiers of `classLeveling.ts`) — as a discount on the ranking score only, never on the
+ * reported money, only while the craft stays within 25 % of the cheapest craft at that skill point, and for one or
+ * two copies of a piece of gear. Nothing is ever made ineligible, so a class never dead-ends a path; without a class
+ * the plan is exactly what it was.
  */
 import type { CraftEvalRow, CraftMatSource, CraftsPayload, DemandConfidence } from "../types/ah";
 import { formatMoney } from "./money";
+import { classRelevanceOf, isConsumableOutput, type ClassTier, type WowClass } from "./classLeveling";
 
 export const UNKNOWN = -1; // the crafts payload's "unknown" marker
 export const DEFAULT_LEVEL_FROM = 1;
@@ -209,9 +216,11 @@ export interface LevelingQuery {
   includeCooldowns: boolean;
   /** Recipe indices (`recipes[i]` of the snapshot) to plan around. */
   skip: readonly number[];
+  /** The class the crafts are for: its `core` / `useful` crafts are preferred (softly). Null = any class, as before. */
+  wowClass: WowClass | null;
 }
 
-export const DEFAULT_LEVELING_QUERY: LevelingQuery = { profession: "", from: DEFAULT_LEVEL_FROM, to: DEFAULT_LEVEL_TO, mode: "net", sources: [], spec: null, excludeBop: false, includeCooldowns: false, skip: [] };
+export const DEFAULT_LEVELING_QUERY: LevelingQuery = { profession: "", from: DEFAULT_LEVEL_FROM, to: DEFAULT_LEVEL_TO, mode: "net", sources: [], spec: null, excludeBop: false, includeCooldowns: false, skip: [], wowClass: null };
 
 /** Clamps any safe integer skill point to `[1, MAX_SKILL_POINT]`, falling back for non-integer values. */
 export const clampSkillPoint = (value: number, fallback: number): number =>
@@ -249,6 +258,8 @@ export interface LevelingStep {
   /** The skill-up chance at `from` and at `to − 1`. */
   chanceStart: number;
   chanceEnd: number;
+  /** How the chosen class takes to the craft — why it was preferred; null for any other craft, and always without a class. */
+  classTier: ClassTier | null;
 }
 
 /** A stretch of skill points no eligible recipe can gain under the active filters. */
@@ -307,6 +318,8 @@ export interface LevelingPlan {
   eligible: number;
   /** How many of the profession's recipes each rule left out (every recipe counts once). */
   excluded: Record<Exclusion, number>;
+  /** The class the crafts are preferred for; null when none was chosen. */
+  wowClass: WowClass | null;
 }
 
 const exclusionOf = (recipe: LevelingRecipe, query: LevelingQuery): Exclusion | null => {
@@ -326,6 +339,10 @@ const exclusionOf = (recipe: LevelingRecipe, query: LevelingQuery): Exclusion | 
  * out) opens a gap. Net-loss recipes rank by `cost / chance` and profitable recipes by `cost * chance`; exact
  * ties break by higher skill-up chance, lower reagent cost, then the snapshot's own order, so the plan is
  * deterministic.
+ *
+ * With a `wowClass`, a `core` or `useful` craft for it ranks at a discount instead — see `classScore` — and a tie
+ * at an equal score goes to the higher discount first. Every craft stays eligible and every reported figure is the
+ * plain one; without a class nothing is computed differently.
  */
 export function planLeveling(recipes: readonly LevelingRecipe[], query: LevelingQuery): LevelingPlan {
   const range = clampSkillRange(query.from, query.to);
@@ -339,23 +356,40 @@ export function planLeveling(recipes: readonly LevelingRecipe[], query: Leveling
   }
   const drafts: { recipe: LevelingRecipe; from: number; chances: number[]; colors: SkillColor[] }[] = [];
   const gaps: LevelingGap[] = [];
+  const wowClass = query.wowClass;
+  // The expected crafts of each piece of gear picked so far: its class bonus lasts one or two copies.
+  const plannedCrafts = new Map<number, number>();
   for (let skill = range.from; skill < range.to; skill++) {
+    // With a class, the cheapest plain score at this point is the yardstick for every class craft's cost tolerance.
+    let cheapest = Infinity;
+    if (wowClass !== null) {
+      for (const { recipe, cost } of eligible) {
+        const chance = skillUpChance(recipe.req, recipe.yellow, recipe.green, recipe.gray, skill);
+        if (chance !== null && chance > 0) cheapest = Math.min(cheapest, baseScore(cost, chance));
+      }
+    }
     let best: { recipe: LevelingRecipe; chance: number } | null = null;
     let bestScore = Infinity;
+    let bestDiscount = 0;
     for (const { recipe, cost } of eligible) {
       const chance = skillUpChance(recipe.req, recipe.yellow, recipe.green, recipe.gray, skill);
       if (chance === null || chance <= 0) continue;
-      const score = cost >= 0 ? cost / chance : cost * chance;
+      const score = baseScore(cost, chance);
+      const discount = wowClass === null ? 0 : classDiscount(recipe, wowClass, plannedCrafts);
+      const ranked = discount > 0 ? classScore(score, cheapest, discount) : score;
       const better =
-        score < bestScore ||
-        (score === bestScore &&
+        ranked < bestScore ||
+        (ranked === bestScore && best !== null && discount > bestDiscount) ||
+        (ranked === bestScore &&
           best !== null &&
+          discount === bestDiscount &&
           (chance > best.chance ||
             (chance === best.chance &&
               (recipe.matCost < best.recipe.matCost || (recipe.matCost === best.recipe.matCost && recipe.index < best.recipe.index)))));
       if (better) {
         best = { recipe, chance };
-        bestScore = score;
+        bestScore = ranked;
+        bestDiscount = discount;
       }
     }
     const draft = drafts[drafts.length - 1];
@@ -364,6 +398,10 @@ export function planLeveling(recipes: readonly LevelingRecipe[], query: Leveling
       if (gap && gap.to === skill) gap.to = skill + 1;
       else gaps.push({ from: skill, to: skill + 1 });
       continue;
+    }
+    if (wowClass !== null && isGear(best.recipe)) {
+      const { outputItemId } = best.recipe;
+      plannedCrafts.set(outputItemId, (plannedCrafts.get(outputItemId) ?? 0) + 1 / best.chance);
     }
     const color = skillColor(best.recipe.req, best.recipe.yellow, best.recipe.green, best.recipe.gray, skill)!;
     if (draft && draft.recipe.index === best.recipe.index && draft.from + draft.chances.length === skill) {
@@ -391,6 +429,7 @@ export function planLeveling(recipes: readonly LevelingRecipe[], query: Leveling
       colors: draft.colors,
       chanceStart: draft.chances[0]!,
       chanceEnd: draft.chances[draft.chances.length - 1]!,
+      classTier: wowClass === null ? null : classRelevanceOf(draft.recipe, wowClass),
     };
   });
   return {
@@ -408,7 +447,54 @@ export function planLeveling(recipes: readonly LevelingRecipe[], query: Leveling
     ),
     eligible: eligible.length,
     excluded,
+    wowClass,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The class preference
+// ---------------------------------------------------------------------------
+
+/** The plain ranking score of a craft at a skill point: `cost / chance` when it costs, `cost × chance` when it pays. */
+const baseScore = (cost: number, chance: number): number => (cost >= 0 ? cost / chance : cost * chance);
+
+/** A `core` craft for the chosen class ranks at 50 % of its score, a `useful` one at 75 % … */
+export const CLASS_CORE_DISCOUNT = 0.5;
+export const CLASS_USEFUL_DISCOUNT = 0.25;
+/** … but only while its plain score stays within 25 % of the cheapest craft at that skill point … */
+export const CLASS_COST_TOLERANCE = 0.25;
+/** … and a piece of gear keeps that bonus for one or two expected copies (full, then half); consumables and enchants keep it for every craft. */
+export const MAX_EQUIPPABLE_COPIES = 2;
+
+const CLASS_TIER_DISCOUNT: Record<ClassTier, number> = { core: CLASS_CORE_DISCOUNT, useful: CLASS_USEFUL_DISCOUNT };
+/** An item output that is kept rather than used up — what the copy cap is about. */
+const isGear = (recipe: Pick<LevelingRecipe, "outputItemId">): boolean => recipe.outputItemId > 0 && !isConsumableOutput(recipe);
+
+/** The discount `recipe` earns for `wowClass` at this point: its tier's, halved on the second expected copy of a piece of gear, none from the third or for a craft the class does not use. */
+function classDiscount(recipe: LevelingRecipe, wowClass: WowClass, plannedCrafts: ReadonlyMap<number, number>): number {
+  const tier = classRelevanceOf(recipe, wowClass);
+  if (tier === null) return 0;
+  if (!isGear(recipe)) return CLASS_TIER_DISCOUNT[tier];
+  const copies = plannedCrafts.get(recipe.outputItemId) ?? 0;
+  return copies >= MAX_EQUIPPABLE_COPIES ? 0 : copies >= 1 ? CLASS_TIER_DISCOUNT[tier] / 2 : CLASS_TIER_DISCOUNT[tier];
+}
+
+/** `a ≤ b` for ranking scores up to rounding, so a craft exactly at the tolerance stays within it whatever its skill-up chance. */
+const noMore = (a: number, b: number): boolean => a <= b + 1e-9 * Math.max(1, Math.abs(b));
+
+/**
+ * The score a class craft is ranked by: `score` less its discount while the plain score stays within the cost
+ * tolerance of `cheapest`, the cheapest craft at this point — its plain score otherwise, so a dear class craft never
+ * outranks a cheap one. A profitable point (`cheapest < 0`) asks for at least 75 % of the best profit instead, and
+ * the discount makes the rank more negative (better); a free point (`cheapest = 0`) takes only a free class craft.
+ */
+function classScore(score: number, cheapest: number, discount: number): number {
+  const within =
+    cheapest > 0 ? noMore(score, cheapest * (1 + CLASS_COST_TOLERANCE))
+    : cheapest === 0 ? score === 0
+    : score < 0 && noMore(score, cheapest * (1 - CLASS_COST_TOLERANCE));
+  if (!within) return score;
+  return cheapest < 0 ? score * (1 + discount) : score * (1 - discount);
 }
 
 /** The steps' reagents summed per item and split by where they are bought; each list is dearest line first. */
@@ -452,7 +538,7 @@ const MODE_LABEL: Record<LevelingMode, string> = { net: "net of resale", mat_cos
 
 /** The whole plan as a plain-text shopping list: what to buy where, in what quantity, at what price, plus the patterns to pick up. */
 export function shoppingListText(plan: LevelingPlan): string {
-  const lines = [`Shopping list — ${plan.profession} ${plan.from}–${plan.to} (${MODE_LABEL[plan.mode]})`];
+  const lines = [`Shopping list — ${plan.profession} ${plan.from}–${plan.to}${plan.wowClass ? ` for ${plan.wowClass}` : ""} (${MODE_LABEL[plan.mode]})`];
   const group = (title: string, items: readonly ShoppingItem[]) => {
     if (items.length === 0) return;
     lines.push(`${title}:`);

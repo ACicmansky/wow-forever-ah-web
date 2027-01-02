@@ -129,6 +129,7 @@ test("tools/list names the five read-only tools with object schemas that allow n
     mode: { enum: ["net", "mat_cost"] },
     sources: { type: "array", minItems: 1, maxItems: 32, items: { type: "string", minLength: 1, maxLength: 60 } },
     spec: { type: "string", minLength: 1, maxLength: 60 },
+    class: { type: "string", minLength: 1, maxLength: 60 },
     exclude_bop: { type: "boolean", default: false },
     include_cooldowns: { type: "boolean", default: false },
     exclude_item_ids: { type: "array", minItems: 1, maxItems: 32, items: { type: "integer", minimum: 1 } },
@@ -213,12 +214,14 @@ test("tools/call: an unknown tool, a missing name, or bad arguments are -32602 w
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", mode: "cheapest" } }, /mode must be one of: net, mat_cost/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_bop: "no" } }, /exclude_bop must be a boolean/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: [] } }, /sources must be an array of 1\.\.32 strings/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", class: "  " } }, /class must not be empty/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", class: 3 } }, /class must be a string/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: "trainer" } }, /sources must be an array of 1\.\.32 strings/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: [7] } }, /sources entries must be strings of 1\.\.60 characters/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", sources: ["ok", ""] } }, /sources entries must be strings of 1\.\.60 characters/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_item_ids: [15407, -1] } }, /exclude_item_ids entries must be integers between 1 and/],
     [{ name: "plan_leveling", arguments: { profession: "Alchemy", exclude_item_ids: ["15407"] } }, /exclude_item_ids entries must be integers between 1 and/],
-    [{ name: "plan_leveling", arguments: { profession: "Alchemy", limit: 5 } }, /unknown argument "limit"; allowed: profession, from, to, mode, sources, spec, exclude_bop, include_cooldowns, exclude_item_ids/],
+    [{ name: "plan_leveling", arguments: { profession: "Alchemy", limit: 5 } }, /unknown argument "limit"; allowed: profession, from, to, mode, sources, spec, class, exclude_bop, include_cooldowns, exclude_item_ids/],
   ];
   for (const [params, message] of cases) {
     const body = await read(await request(live(), { jsonrpc: "2.0", id: 3, method: "tools/call", params }));
@@ -619,6 +622,7 @@ describe("plan_leveling", () => {
       icon_url: null,
       profession: "Leatherworking",
       spec: null,
+      class_tier: null,
       skill: { req: 100, yellow: 120, green: 145, gray: 170 },
       colors: ["orange", "yellow", "green"],
       skill_up_pct: { at_from: 100, at_last_point: 2 },
@@ -778,6 +782,27 @@ describe("plan_leveling", () => {
       [250, 290, 15407],
       [290, 300, 15063],
     ]);
+  });
+
+  test("class: a known class (any case) prefers its own crafts and names the tier on each step; none leaves class and class_tier null; an unknown one is an isError listing the nine", async () => {
+    // Arcanite Skeleton Key is core for a Shaman, useful for a Warrior, and nothing to a Mage; Blacksmithing has one priced recipe, so the steps do not move.
+    const ids = (plan: any) => plan.steps.map((step: any) => [step.from, step.to, step.output_item_id, step.class_tier]);
+    const none = await data(live(), "plan_leveling", { profession: "Blacksmithing" });
+    expect([none.class, ids(none)]).toEqual([null, [[265, 300, 15872, null]]]);
+    const shaman = await data(live(), "plan_leveling", { profession: "Blacksmithing", class: " shaman " });
+    expect([shaman.class, ids(shaman)]).toEqual(["Shaman", [[265, 300, 15872, "core"]]]);
+    expect(await data(live(), "plan_leveling", { profession: "Blacksmithing", class: "WARRIOR" })).toMatchObject({ class: "Warrior", steps: [{ class_tier: "useful" }] });
+    expect(await data(live(), "plan_leveling", { profession: "Blacksmithing", class: "Mage" })).toMatchObject({ class: "Mage", steps: [{ class_tier: null }] });
+    // The same plan as the page for a class with gear to prefer: Living Leggings are core for a Druid.
+    const druid = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 275, to: 300, class: "druid" });
+    expect([druid.class, ids(druid)]).toEqual(["Druid", [[275, 300, 15060, "core"]]]);
+    expect(druid.totals).toEqual((await data(live(), "plan_leveling", { profession: "Leatherworking", from: 275, to: 300 })).totals); // the preference never moves a price
+    expect(await failure(live(), "plan_leveling", { profession: "Blacksmithing", class: "Death Knight" })).toBe(
+      'Unknown class "Death Knight". Available: Warrior, Paladin, Hunter, Rogue, Shaman, Druid, Mage, Warlock, Priest.',
+    );
+    expect(await failure(live(), "plan_leveling", { profession: "Blacksmithing", class: "palidan" })).toBe(
+      'Unknown class "palidan". Available: Warrior, Paladin, Hunter, Rogue, Shaman, Druid, Mage, Warlock, Priest.',
+    );
   });
 
   test("reads the crafts and catalog keys once per call while cached, and nothing from deals", async () => {

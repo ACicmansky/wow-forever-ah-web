@@ -3,6 +3,7 @@ import { CATALOG_QUALITIES, DEFAULT_CATALOG_QUERY, applyPreset, demandSet, type 
 import { DEFAULT_CRAFTS_QUERY, type CraftsQuery } from "./crafts";
 import { CRAFTS_FILTERS, type CraftsMeta } from "./crafts";
 import { DEFAULT_LEVELING_QUERY, type LevelingQuery } from "./leveling";
+import type { WowClass } from "./classLeveling";
 import { DEALS_TABS, chartRangePath, craftsItemPath, craftsSearch, dealsPath, levelingSearch, marketSearch, parseChartRange, parseCraftsQuery, parseDealsTab, parseLevelingQuery, parseMarketQuery, withParam } from "./url";
 
 const roundTrip = (query: Partial<CatalogQuery>, page = 1) => {
@@ -315,6 +316,26 @@ describe("parseLevelingQuery / levelingSearch", () => {
     expect(parseLevelingQuery("?nope=1", META, DEFAULT_PROFESSION)).toBeNull(); // no leveling key at all: nothing asked for
     expect(parseLevelingQuery("?prof=Necromancy", META, DEFAULT_PROFESSION)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION }); // a leveling key with junk only is still a leveling URL
     expect(parseLevelingQuery("?prof=Alchemy", { professions: [], specs: [], sources: [] }, "Cooking")).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: "Cooking" });
+  });
+
+  test("the class round-trips canonically: any case is read and written back as the canonical name, an unknown or empty one is dropped, and it sits beside the specialization", () => {
+    expect(DEFAULT_LEVELING_QUERY.wowClass).toBeNull();
+    expect(roundTrip({ profession: "Leatherworking", wowClass: "Paladin" })).toBe("?prof=Leatherworking&class=Paladin");
+    for (const wowClass of ["Warrior", "Hunter", "Rogue", "Shaman", "Druid", "Mage", "Warlock", "Priest"]) expect(roundTrip({ wowClass: wowClass as WowClass })).toBe(`?class=${wowClass}`);
+    expect(levelingSearch({ ...DEFAULT_LEVELING_QUERY, profession: "Blacksmithing", spec: "Master Hammersmith", wowClass: "Shaman", excludeBop: true }, META, DEFAULT_PROFESSION)).toBe(
+      "?prof=Blacksmithing&spec=Master+Hammersmith&class=Shaman&nobop=1",
+    );
+    // Shared links in any case: read, canonicalized, and rewritten.
+    for (const [shared, canonical] of [["?class=paladin", "?class=Paladin"], ["?class=%20MAGE%20", "?class=Mage"], ["?prof=Blacksmithing&class=DRUID", "?prof=Blacksmithing&class=Druid"]] as const) {
+      const parsed = parseLevelingQuery(shared, META, DEFAULT_PROFESSION)!;
+      expect(parsed.wowClass, shared).toBe(canonical.split("class=")[1]);
+      expect(levelingSearch(parsed, META, DEFAULT_PROFESSION), shared).toBe(canonical);
+    }
+    for (const junk of ["?class=bogus", "?class=", "?class=Death+Knight", "?class=0"]) {
+      // A leveling key with junk only is still a leveling URL: the default plan, rewritten to the bare `/leveling`.
+      expect(parseLevelingQuery(junk, META, DEFAULT_PROFESSION), junk).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION });
+    }
+    expect(parseLevelingQuery("?prof=Leatherworking&class=warlock&spec=nope", META, DEFAULT_PROFESSION)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: "Leatherworking", wowClass: "Warlock" });
   });
 
   test("a specialization the profession does not have is dropped from the URL once each profession's own are known, and is not written back", () => {

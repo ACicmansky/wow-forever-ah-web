@@ -10,6 +10,7 @@ import { ApiError } from "../lib/api";
 import { CopyButton } from "../components/CopyButton";
 import { ItemIcon } from "../components/ItemIcon";
 import { Money } from "../components/Money";
+import { WOW_CLASSES, parseWowClass, type ClassTier, type WowClass } from "../lib/classLeveling";
 import { CRAFT_MAT_SOURCE_LABEL, DEFAULT_CRAFTS_QUERY, craftSourceLabel, type CraftsMeta } from "../lib/crafts";
 import { csvFilename, downloadCsv } from "../lib/export";
 import {
@@ -53,6 +54,8 @@ const MODE_OPTIONS: { value: LevelingMode; label: string; title: string }[] = [
 ];
 type ShopSource = NonNullable<ShoppingItem["source"]>;
 const WHERE: Record<ShopSource, string> = CRAFT_MAT_SOURCE_LABEL;
+/** The badge a class-relevant step wears: why the planner preferred it over a cheaper craft. */
+const TIER_LABEL: Record<ClassTier, string> = { core: "Core", useful: "Useful" };
 
 const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const pct = (chance: number): string => `${Math.round(chance * 100)}%`;
@@ -163,8 +166,8 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
   const update = (patch: Partial<LevelingQuery> | ((prev: LevelingQuery) => Partial<LevelingQuery>)) =>
     setQuery((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));
   const hasFilters =
-    query.mode !== DEFAULT_LEVELING_QUERY.mode || query.sources.length > 0 || query.spec !== null || query.excludeBop || query.includeCooldowns || query.skip.length > 0;
-  const resetFilters = () => update({ mode: DEFAULT_LEVELING_QUERY.mode, sources: [], spec: null, excludeBop: false, includeCooldowns: false, skip: [] });
+    query.mode !== DEFAULT_LEVELING_QUERY.mode || query.sources.length > 0 || query.spec !== null || query.wowClass !== null || query.excludeBop || query.includeCooldowns || query.skip.length > 0;
+  const resetFilters = () => update({ mode: DEFAULT_LEVELING_QUERY.mode, sources: [], spec: null, wowClass: null, excludeBop: false, includeCooldowns: false, skip: [] });
   /** With every source allowed, ticking one off allows all the others; then ticking adds and removes, and allowing every one clears the restriction. */
   const toggleSource = (source: string) =>
     update((prev) => {
@@ -248,6 +251,15 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
             </select>
           )}
 
+          <select name="class" className="mkt-select" aria-label="Class" value={query.wowClass ?? ""} onChange={(e) => update({ wowClass: parseWowClass(e.target.value) })}>
+            <option value="">Any class</option>
+            {WOW_CLASSES.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+
           {meta.sources.length > 1 && (
             <div className="mkt-seg mkt-seg-wrap" role="group" aria-label="Pattern sources">
               {meta.sources.map((source) => {
@@ -290,7 +302,9 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
         1 ÷ odds per point. <strong>Net of resale</strong> credits an output's conservative sale price (the lower of the going price and the 7-day median, net of the 5 %
         AH cut, less the expected deposit) only when it has an AH price and proven demand — a BoP or illiquid craft costs its full reagents. Each reagent costs the cheapest
         of the AH going price, the <strong>base vendor price</strong> (no reputation discount), or a sub-craft from the same profession (listed as <em>craft yourself</em>).
-        Transmutations are left out by default: a plan needing twenty of them is twenty days. Skill points nothing eligible can gain are reported as gaps.
+        Transmutations are left out by default: a plan needing twenty of them is twenty days. A chosen <strong>class</strong> favours the crafts its characters
+        use while leveling (badged <strong>Core</strong> or <strong>Useful</strong>) — as a ranking preference only, within 25 % of the cheapest craft at each point and for one
+        or two copies of a piece of gear, never changing a price or blocking progression. Skill points nothing eligible can gain are reported as gaps.
       </p>
 
       <div className="mkt-summary">
@@ -409,6 +423,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
                 <StepRow
                   key={`${step.from}:${step.recipe.index}`}
                   step={step}
+                  wowClass={plan.wowClass}
                   iconBaseUrl={iconBaseUrl}
                   onSkip={() => update((prev) => (prev.skip.includes(step.recipe.index) ? {} : { skip: [...prev.skip, step.recipe.index] }))}
                 />
@@ -461,7 +476,7 @@ export function LevelingBoard({ payload, catalog, iconBaseUrl, now = Date.now() 
   );
 }
 
-function StepRow({ step, iconBaseUrl, onSkip }: { step: LevelingStep; iconBaseUrl: string | null; onSkip: () => void }) {
+function StepRow({ step, wowClass, iconBaseUrl, onSkip }: { step: LevelingStep; wowClass: WowClass | null; iconBaseUrl: string | null; onSkip: () => void }) {
   const { recipe } = step;
   const name = craftName(recipe);
   return (
@@ -480,6 +495,11 @@ function StepRow({ step, iconBaseUrl, onSkip }: { step: LevelingStep; iconBaseUr
             <span className="mkt-item-link">{name}</span>
           )}
           {recipe.spellId > 0 && <span className="muted num"> spell #{recipe.spellId}</span>}
+          {step.classTier && (
+            <span className={`mkt-badge mkt-lvl-tier-${step.classTier}`} title={`${TIER_LABEL[step.classTier]} leveling craft for ${wowClass}`}>
+              {TIER_LABEL[step.classTier]}
+            </span>
+          )}
         </span>
       </td>
       <td>
