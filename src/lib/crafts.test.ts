@@ -191,7 +191,8 @@ describe("the honest default view", () => {
     expect(run({ demand: "high" }, [...rest, med])).not.toContain(15407);
     expect(run({ demand: "med+" }, [...rest, med])).toContain(15407);
     expect(run({ demand: "all" })).toEqual([15060, 15063, 9375, 15872, 12361, 15407]); // the unverified LOW custom item shows at its paper net
-    expect(run({ demand: "all", profitableOnly: false })).toEqual([15060, 15063, 9375, 15872, 12361, 15407, 8170, 117, 0, 15993, 14529, 14047]); // then the break-even and the unsolved, unknown last
+    // then the break-even and the unsolved (the eight specialization rows included), unknown last
+    expect(run({ demand: "all", profitableOnly: false })).toEqual([15060, 15063, 9375, 15872, 12361, 15407, 8170, 117, 0, 15993, 14529, 14047, 12400, 12401, 12402, 12403, 12404, 16000, 16001, 15064]);
     // Outside `all`, a MED output with no confident sale is still illiquid.
     const noSales = { ...byOutput(15407), soldDayX10: UNKNOWN };
     expect(run({}, [noSales])).toEqual([]);
@@ -224,14 +225,26 @@ describe("the top-level filters", () => {
   });
 
   test("specialization and pattern source come from the payload's own tables", () => {
-    expect(META.specs).toEqual(["Elemental Leatherworking", "Tribal Leatherworking"]);
+    expect(META.specs).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith", "Goblin Engineer", "Gnomish Engineer"]);
     expect(run({ spec: "Elemental Leatherworking" })).toEqual([15060]);
     expect(run({ spec: "Tribal Leatherworking" })).toEqual([]); // the unverified item is LOW: hidden until `all`
     expect(run({ spec: "Tribal Leatherworking", demand: "all" })).toEqual([9375]);
+    expect(run({ spec: "Weaponsmith" })).toEqual([]); // the one Weaponsmith recipe is unsolved: hidden until the gates open
+    expect(run({ spec: "Weaponsmith", demand: "all", profitableOnly: false })).toEqual([12401]);
     expect(run({ source: "drop" })).toEqual([15060, 15063]);
     expect(run({ source: "quest" })).toEqual([]);
     expect(run({ source: "quest", demand: "all" })).toEqual([9375]);
     expect(run({ source: "trainer" })).toEqual([15872, 12361, 15407]);
+    // The production encoding: the standard trainer-taught recipes carry `pattern_id -1, source_mask 0` (the Belt, the Skeleton Key, the Arcanite Bar…
+    // and the unsolved specialization rows) and the board reads them as Trainer like the one row on the explicit bit (Cured Rugged Hide).
+    expect([byOutput(15472).sources, byOutput(15872).sources, byOutput(12400).sources, byOutput(15407).sources]).toEqual([["trainer"], ["trainer"], ["trainer"], ["trainer"]]);
+    expect(run({ source: "trainer", demand: "all", profitableOnly: false, showBop: true })).toEqual([15872, 12361, 15407, 8170, 15472, 117, 0, 15993, 14529, 14047, 12400, 12401, 12402, 12403, 12404, 16000, 15064]);
+    // A pattern item whose source the export never listed is not trainer-taught: it matches no source filter and exports as an unknown source with its pattern id.
+    const gnomish = byOutput(16001);
+    expect([gnomish.patternId, gnomish.sources, gnomish.spec]).toEqual([18600, [], "Gnomish Engineer"]);
+    expect(run({ demand: "all", profitableOnly: false })).toContain(16001);
+    for (const source of ["trainer", "drop", "vendor", "quest"]) expect(run({ source, demand: "all", profitableOnly: false }), source).not.toContain(16001);
+    expect(craftCsvRows([gnomish]).map((row) => row.slice(8, 12))).toEqual([["Gnomish Engineer", null, 18600, "BoE"]]);
     // A pattern with several sources matches any of them.
     expect(run({ source: "drop" }, [{ ...byOutput(12361), sources: ["trainer", "drop"] }])).toEqual([12361]);
     expect(run({ source: "vendor" }, [{ ...byOutput(12361), sources: [] }])).toEqual([]);
@@ -274,8 +287,14 @@ describe("per-column header filters and sort", () => {
       return filter.type === "select" ? filter.options.map((o) => o.label) : null;
     };
     expect(options("profession")).toEqual(["Alchemy", "Blacksmithing", "Cooking", "Enchanting", "Engineering", "First Aid", "Leatherworking", "Tailoring"]);
-    expect(options("spec")).toEqual(["Elemental Leatherworking", "Tribal Leatherworking"]);
+    expect(options("spec")).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking", "Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith", "Goblin Engineer", "Gnomish Engineer"]);
     expect(options("source")).toEqual(["Vendor", "Drop", "Quest", "Trainer", "Favor", "Crafted", "Fishing"]);
+    const noSpecsCol = craftsColumns({ ...META, specs: [] }).find((c) => c.key === "spec")!;
+    expect(noSpecsCol.filters).toBeUndefined();
+    expect(noSpecsCol.sort).toBeTruthy();
+    const bsSpecFilter = craftsColumns({ ...META, specs: ["Armorsmith", "Weaponsmith"] }).find((c) => c.key === "spec")!.filters?.[0];
+    expect(bsSpecFilter?.type === "select" ? bsSpecFilter.options.map((o) => o.value) : null).toEqual(["Armorsmith", "Weaponsmith"]);
+    expect(output(filterCrafts(ROWS, { ...DEFAULT_CRAFTS_QUERY, spec: "Elemental Leatherworking" }, { ...META, specs: [] }, 12))).toEqual([15060]);
   });
 
   test("money, percent, counts, depth and the sell window narrow on top of the gates", () => {
@@ -313,11 +332,29 @@ describe("per-column header filters and sort", () => {
     expect(setCraftFilter({ ...q, profession: "Alchemy" }, "profession", ["Alchemy", "Leatherworking"]).profession).toBe("Leatherworking");
     expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", ["Leatherworking"]).profession).toBe("Leatherworking");
     expect(setCraftFilter({ ...q, profession: "Leatherworking" }, "profession", []).profession).toBeNull();
+    // With each profession's specializations known, picking another profession drops a spec it does not have; its own stays,
+    // and with every profession shown any spec still narrows. Without `specsOf` the spec is kept as before.
+    const specsOf = (profession: string) =>
+      ({ Blacksmithing: ["Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"], Leatherworking: ["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking"] })[profession] ?? [];
+    const lw = { ...q, profession: "Leatherworking", spec: "Elemental Leatherworking" };
+    expect(setCraftFilter(lw, "profession", ["Blacksmithing"], specsOf)).toMatchObject({ profession: "Blacksmithing", spec: null });
+    expect(setCraftFilter({ ...lw, spec: "Tribal Leatherworking" }, "profession", ["Alchemy"], specsOf)).toMatchObject({ profession: "Alchemy", spec: null });
+    expect(setCraftFilter({ ...lw, profession: "Blacksmithing", spec: "Armorsmith" }, "profession", ["Blacksmithing"], specsOf)).toMatchObject({ profession: "Blacksmithing", spec: "Armorsmith" }); // the same profession again: nothing dropped
+    expect(setCraftFilter(lw, "profession", ["Blacksmithing", "Leatherworking"], specsOf)).toMatchObject({ profession: "Blacksmithing", spec: null });
+    expect(setCraftFilter(lw, "profession", [], specsOf)).toMatchObject({ profession: null, spec: "Elemental Leatherworking" }); // all professions: any spec is a filter
+    expect(setCraftFilter({ ...lw, spec: null }, "profession", ["Blacksmithing"], specsOf)).toMatchObject({ profession: "Blacksmithing", spec: null });
+    expect(setCraftFilter(lw, "profession", ["Blacksmithing"])).toMatchObject({ profession: "Blacksmithing", spec: "Elemental Leatherworking" });
     expect(setCraftFilter(q, "spec", ["Elemental Leatherworking"]).spec).toBe("Elemental Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", ["Elemental Leatherworking", "Tribal Leatherworking"]).spec).toBe("Tribal Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Tribal Leatherworking" }, "spec", ["Elemental Leatherworking", "Tribal Leatherworking"]).spec).toBe("Elemental Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", ["Elemental Leatherworking"]).spec).toBe("Elemental Leatherworking");
     expect(setCraftFilter({ ...q, spec: "Elemental Leatherworking" }, "spec", []).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Alchemy" }, "spec", ["Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing", spec: "Armorsmith" }, "spec", ["Armorsmith", "Goblin Engineer"], specsOf).spec).toBeNull();
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Armorsmith"], specsOf).spec).toBe("Armorsmith");
+    expect(setCraftFilter(q, "spec", ["Goblin Engineer"], specsOf).spec).toBe("Goblin Engineer");
+    expect(setCraftFilter({ ...q, profession: "Blacksmithing" }, "spec", ["Goblin Engineer"]).spec).toBe("Goblin Engineer");
     expect(setCraftFilter(q, "source", ["drop"]).source).toBe("drop");
     expect(setCraftFilter({ ...q, source: "drop" }, "source", ["drop", "quest"]).source).toBe("quest");
     expect(setCraftFilter({ ...q, source: "quest" }, "source", ["drop", "quest"]).source).toBe("drop");

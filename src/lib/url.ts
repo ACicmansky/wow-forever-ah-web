@@ -25,7 +25,7 @@ import {
 import { filterParamKeys, parseFilterState, writeFilterState } from "./columnFilters";
 import { CRAFTS_FILTERS, CRAFT_DEMAND_GATES, CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY, DEFAULT_CRAFT_SORT_DIR } from "./crafts";
 import type { CraftsMeta, CraftsQuery } from "./crafts";
-import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, type LevelingQuery } from "./leveling";
+import { DEFAULT_LEVELING_QUERY, LEVELING_MODES, clampSkillPoint, scopedSpec, type LevelingQuery } from "./leveling";
 
 const KINDS: readonly CatalogKindFilter[] = ["all", "commodities", "equipment", "other"];
 const QUALITIES: ReadonlySet<string> = new Set(CATALOG_QUALITIES);
@@ -140,22 +140,24 @@ const positive = (raw: string | null): number | null => {
 /**
  * The `/crafts` board's state encoded in a query string, or null when it carries no crafts key at all (the bare
  * `/crafts`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a profession,
- * specialization, or source the payload does not list is ignored like any other junk value.
+ * specialization, or source the payload does not list is ignored like any other junk value; with `specsOf` (each
+ * profession's specializations), a `spec=` the picked `prof=` does not have is dropped the same way.
  */
-export function parseCraftsQuery(search: string, meta: CraftsMeta): CraftsQuery | null {
+export function parseCraftsQuery(search: string, meta: CraftsMeta, specsOf?: (profession: string) => readonly string[]): CraftsQuery | null {
   const params = new URLSearchParams(search);
   if (![...params.keys()].some((key) => CRAFTS_KEYS.has(key))) return null;
   const picked = (raw: string | null, allowed: readonly string[]): string | null => (raw !== null && allowed.includes(raw) ? raw : null);
   const sortBy = one(params, "sort", CRAFT_SORT_KEYS, DEFAULT_CRAFTS_QUERY.sortBy);
+  const profession = picked(params.get("prof"), meta.professions);
   return {
     search: params.get("q") ?? "",
-    profession: picked(params.get("prof"), meta.professions),
+    profession,
     skillMin: wholeNumber(params.get("skill_min")),
     skillMax: wholeNumber(params.get("skill_max")),
     demand: one(params, "demand", CRAFT_DEMAND_GATES, DEFAULT_CRAFTS_QUERY.demand),
     profitableOnly: params.get("profit") !== "0", // only switching it off is written
     showBop: params.get("bop") === "1",
-    spec: picked(params.get("spec"), meta.specs),
+    spec: scopedSpec(picked(params.get("spec"), meta.specs), profession, specsOf),
     source: picked(params.get("src"), meta.sources),
     item: positive(params.get("item")),
     sortBy,
@@ -198,10 +200,11 @@ const uniqueList = (raw: string | null, allowed: readonly string[]): string[] =>
  * The `/leveling` planner's query encoded in a query string, or null when it carries no leveling key at all (the
  * bare `/leveling`), so the page can fall back to its defaults. `meta` is the payload's own lookup tables: a
  * profession, specialization, or pattern source it does not list is ignored like any other junk value, and the
- * profession falls back to `defaultProfession` (what the bare URL plans). Skill bounds are clamped to
+ * profession falls back to `defaultProfession` (what the bare URL plans); with `specsOf` (each profession's
+ * specializations), a `spec=` the profession does not have is dropped the same way. Skill bounds are clamped to
  * `[1, MAX_SKILL_POINT]` without swapping; the planner runs low → high.
  */
-export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProfession: string): LevelingQuery | null {
+export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProfession: string, specsOf?: (profession: string) => readonly string[]): LevelingQuery | null {
   const params = new URLSearchParams(search);
   if (![...params.keys()].some((key) => LEVELING_KEYS.has(key))) return null;
   const picked = (raw: string | null, allowed: readonly string[]): string | null => (raw !== null && allowed.includes(raw) ? raw : null);
@@ -209,13 +212,14 @@ export function parseLevelingQuery(search: string, meta: CraftsMeta, defaultProf
     const value = wholeNumber(raw);
     return value === null ? fallback : clampSkillPoint(value, fallback);
   };
+  const profession = picked(params.get("prof"), meta.professions) ?? defaultProfession;
   return {
-    profession: picked(params.get("prof"), meta.professions) ?? defaultProfession,
+    profession,
     from: skillBound(params.get("from"), DEFAULT_LEVELING_QUERY.from),
     to: skillBound(params.get("to"), DEFAULT_LEVELING_QUERY.to),
     mode: one(params, "mode", LEVELING_MODES, DEFAULT_LEVELING_QUERY.mode),
     sources: uniqueList(params.get("src"), meta.sources),
-    spec: picked(params.get("spec"), meta.specs),
+    spec: scopedSpec(picked(params.get("spec"), meta.specs), profession, specsOf),
     excludeBop: params.get("nobop") === "1",
     includeCooldowns: params.get("cd") === "1",
     skip: [...new Set((params.get("skip") ?? "").split(",").map(wholeNumber).filter((value): value is number => value !== null))],

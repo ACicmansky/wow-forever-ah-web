@@ -427,12 +427,12 @@ test("top_crafts: Leatherworking 250–300 under the default gates, net profit d
 test("top_crafts gates: BoP hidden by default, deposit -1 is unknown (null), HIGH-only, item focus with roles", async () => {
   const all = await data(live(), "top_crafts", { profession: "Leatherworking", min_demand: "ALL" });
   // The unproven custom-item craft (spell -1, LOW demand) shows once the demand gate is lifted; its deposit was never known.
-  expect(all.crafts.map((craft: any) => craft.output_item_id)).toEqual([15060, 15063, 9375, 15407, 8170]);
+  expect(all.crafts.map((craft: any) => craft.output_item_id)).toEqual([15060, 15063, 9375, 15407, 8170, 15064]); // the unsolved Dragonscale recipe last, its net unknown
   expect(all.crafts[2]).toMatchObject({ spell_id: -1, name: null, deposit_copper: null, deposit: null, boe: null, demand_conf: "LOW", sold_per_day: null, net_profit_copper: 242418 });
 
   // Charger's Belt (req 100) is bind-on-pickup: hidden until include_bop, then present with boe false.
   const withBop = await data(live(), "top_crafts", { profession: "Leatherworking", min_demand: "ALL", include_bop: true });
-  expect(withBop.crafts.map((craft: any) => craft.output_item_id)).toEqual([15060, 15063, 9375, 15407, 8170, 15472]);
+  expect(withBop.crafts.map((craft: any) => craft.output_item_id)).toEqual([15060, 15063, 9375, 15407, 8170, 15472, 15064]);
   expect(withBop.crafts[5]).toMatchObject({ name: "Charger's Belt", boe: false, net_profit_copper: -4867, sold_per_day: 2.7 });
   // With proven demand still required, include_bop alone does not bring it back (LOW demand, and a loss).
   expect((await data(live(), "top_crafts", { profession: "Leatherworking", include_bop: true })).total).toBe(4);
@@ -460,15 +460,23 @@ test("top_crafts gates: BoP hidden by default, deposit -1 is unknown (null), HIG
   expect(Object.keys((await data(live(), "top_crafts", { profession: "Leatherworking" })).crafts[0])).not.toContain("role");
 
   const unbounded = await data(live(), "top_crafts", { min_demand: "ALL", include_bop: true, limit: 50 });
-  expect(unbounded.total).toBe(13);
-  expect(unbounded.crafts).toHaveLength(13);
+  expect(unbounded.total).toBe(21);
+  expect(unbounded.crafts).toHaveLength(21);
   expect(unbounded.crafts.map((craft: any) => craft.net_profit_copper)).toEqual([...unbounded.crafts.map((craft: any) => craft.net_profit_copper)].sort((a: number, b: number) => Number(a === null) - Number(b === null) || b - a));
   expect((await data(live(), "top_crafts", { min_demand: "ALL", include_bop: true, limit: 3 })).crafts).toHaveLength(3);
 });
 
 test("top_crafts: an unknown profession or spec is an isError listing the board's own options", async () => {
   expect(await failure(live(), "top_crafts", { profession: "Jewelcrafting" })).toBe('Unknown profession "Jewelcrafting". Available: Alchemy, Blacksmithing, Cooking, Enchanting, Engineering, First Aid, Leatherworking, Tailoring.');
-  expect(await failure(live(), "top_crafts", { spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking.');
+  expect(await failure(live(), "top_crafts", { spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking, Dragonscale Leatherworking, Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith, Goblin Engineer, Gnomish Engineer.');
+  expect(await failure(live(), "top_crafts", { profession: "Blacksmithing", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
+  expect(await failure(live(), "top_crafts", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Alchemy has none.');
+  // A known spec of another profession is refused with that profession's own, instead of narrowing nothing.
+  expect(await failure(live(), "top_crafts", { profession: "Blacksmithing", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Blacksmithing\'s specializations. Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
+  expect(await failure(live(), "top_crafts", { profession: "Alchemy", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Alchemy\'s specializations. Alchemy has none.');
+  // The profession's own spec filters; with every profession shown, any spec does.
+  expect((await data(live(), "top_crafts", { profession: "Blacksmithing", spec: "armorsmith", min_demand: "ALL" })).crafts.map((craft: any) => craft.output_item_id)).toEqual([12400]);
+  expect((await data(live(), "top_crafts", { spec: "Goblin Engineer", min_demand: "ALL" })).total).toBe(1);
 });
 
 test("find_deals: one board by kind, or the counts plus the top rows of each; best net profit first, capped by limit", async () => {
@@ -593,7 +601,7 @@ test("the market gate applies: public with PUBLIC_MARKET=true, otherwise 401 wit
 describe("plan_leveling", () => {
   test("Leatherworking 1–300 net of resale: the solver's plan as JSON — steps, gaps, totals, the shopping list by source, the patterns", async () => {
     const plan = await data(live(), "plan_leveling", { profession: "leatherworking" });
-    expect(plan).toMatchObject({ generated_at: craftsFixture.generated_at, profession: "Leatherworking", from: 1, to: 300, mode: "net", skill_points_gained: 120, recipes_usable: 6, left_out: [] });
+    expect(plan).toMatchObject({ generated_at: craftsFixture.generated_at, profession: "Leatherworking", from: 1, to: 300, mode: "net", skill_points_gained: 120, recipes_usable: 6, left_out: ["1 unpriced (a reagent has no AH, vendor, or sub-craft price)"] }); // the unsolved Dragonscale recipe
     expect(plan.steps.map((step: any) => [step.from, step.to, step.output_item_id, step.spell_id, step.name, step.icon_url])).toEqual([
       [100, 170, 15472, 19055, "Charger's Belt", null],
       [250, 275, 15407, 19053, "Cured Rugged Hide", null],
@@ -695,7 +703,7 @@ describe("plan_leveling", () => {
     const bop = await data(live(), "plan_leveling", { profession: "Leatherworking", exclude_bop: true });
     expect(ids(bop)).toEqual([[250, 275, 15407], [275, 300, 15060]]);
     expect(bop.gaps).toEqual([{ from: 1, to: 250 }]);
-    expect(bop.left_out).toEqual(["1 bind-on-pickup"]);
+    expect(bop.left_out).toEqual(["1 unpriced (a reagent has no AH, vendor, or sub-craft price)", "1 bind-on-pickup"]);
     // Without the Elemental spec the leggings are out: the hide runs on to 290, then Devilsaur Gauntlets (a drop pattern) take 290–300.
     const tribal = await data(live(), "plan_leveling", { profession: "Leatherworking", spec: "tribal leatherworking" });
     expect(ids(tribal)).toEqual([
@@ -704,17 +712,17 @@ describe("plan_leveling", () => {
       [290, 300, 15063],
     ]);
     expect(tribal.gaps).toEqual([{ from: 1, to: 100 }, { from: 170, to: 250 }]);
-    expect(tribal.left_out).toEqual(["1 need another specialization"]);
+    expect(tribal.left_out).toEqual(["1 unpriced (a reagent has no AH, vendor, or sub-craft price)", "1 need another specialization"]);
     expect(tribal.patterns_needed).toEqual([{ spell_id: 19076, output_item_id: 15063, name: "Devilsaur Gauntlets", pattern_id: 15758, sources: ["drop"], spec: null }]);
     // Only drop patterns: nothing is learnable at 250–274 (the two drops need 275 and 290), and the plan says what was left out.
     const drops = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["DROP"] });
     expect(ids(drops)).toEqual([]);
     expect(drops.gaps).toEqual([{ from: 250, to: 275 }]);
-    expect(drops.left_out).toEqual(["4 need another pattern source"]);
+    expect(drops.left_out).toEqual(["1 unpriced (a reagent has no AH, vendor, or sub-craft price)", "4 need another pattern source"]);
     // Trainer patterns only, planning around the leather conversion (an unknown id simply matches nothing).
     const around = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["trainer"], exclude_item_ids: [8170, 999999] });
     expect(ids(around)).toEqual([[250, 275, 15407]]);
-    expect(around.left_out).toEqual(["3 need another pattern source", "1 skipped"]);
+    expect(around.left_out).toEqual(["1 unpriced (a reagent has no AH, vendor, or sub-craft price)", "3 need another pattern source", "1 skipped"]);
     const reversed = await data(live(), "plan_leveling", { profession: "Leatherworking", from: 300, to: 250 });
     expect([reversed.from, reversed.to]).toEqual([250, 300]);
     expect(ids(reversed)).toEqual(ids(await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 300 })));
@@ -736,10 +744,40 @@ describe("plan_leveling", () => {
     expect(ids(await data(live(), "plan_leveling", { profession: "Leatherworking", from: 250, to: 275, mode: "mat_cost", sources: ["drop", "DROP", "trainer"] }))).toEqual([[250, 275, 8170]]);
   });
 
+  test("Trainer-only plans the no-bit trainer recipes (pattern_id -1, source_mask 0 in the export) as the page does: real steps, never a pattern to pick up", async () => {
+    // Before the fix those recipes decoded as unknown sources, and every profession answered one 1–299 gap under sources: ["trainer"].
+    const ids = (plan: any) => plan.steps.map((step: any) => [step.from, step.to, step.output_item_id]);
+    const bs = await data(live(), "plan_leveling", { profession: "Blacksmithing", sources: ["trainer"] });
+    expect(ids(bs)).toEqual([[265, 300, 15872]]);
+    expect(bs.gaps).toEqual([{ from: 1, to: 265 }]);
+    expect(bs.steps[0].pattern_sources).toEqual(["trainer"]);
+    expect(bs.patterns_needed).toEqual([]);
+    expect(bs.recipes_usable).toBe(1);
+    expect(bs.left_out).toEqual(["5 unpriced (a reagent has no AH, vendor, or sub-craft price)"]); // the five specialization rows are unsolved
+    expect(ids(await data(live(), "plan_leveling", { profession: "Alchemy", sources: ["TRAINER"], from: 250, to: 300 }))).toEqual([[275, 300, 12361]]);
+    // Drops only on the same profession: nothing — the trainer recipe is honestly left out as needing another source.
+    const drops = await data(live(), "plan_leveling", { profession: "Alchemy", sources: ["drop"] });
+    expect([drops.steps, drops.gaps, drops.left_out]).toEqual([[], [{ from: 1, to: 300 }], ["1 need another pattern source"]]);
+  });
+
   test("an unknown profession, spec, or pattern source is an isError listing the board's own options", async () => {
     expect(await failure(live(), "plan_leveling", { profession: "Jewelcrafting" })).toBe('Unknown profession "Jewelcrafting". Available: Alchemy, Blacksmithing, Cooking, Enchanting, Engineering, First Aid, Leatherworking, Tailoring.');
-    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Elemental Leatherworking, Tribal Leatherworking.');
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Alchemy has none.');
+    expect(await failure(live(), "plan_leveling", { profession: "Blacksmithing", spec: "Spellfire" })).toBe('Unknown spec "Spellfire". Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
     expect(await failure(live(), "plan_leveling", { profession: "Alchemy", sources: ["npc"] })).toBe('Unknown pattern source "npc". Available: vendor, drop, quest, trainer, favor, craft, fish.');
+  });
+
+  test("a known specialization of another profession is an isError naming the profession's own, not a silently ignored filter", async () => {
+    const ids = (plan: any) => plan.steps.map((step: any) => [step.from, step.to, step.output_item_id]);
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Alchemy\'s specializations. Alchemy has none.');
+    expect(await failure(live(), "plan_leveling", { profession: "Alchemy", spec: " goblin engineer " })).toBe('Spec "Goblin Engineer" is not one of Alchemy\'s specializations. Alchemy has none.'); // matched like any pick, canonical in the message
+    expect(await failure(live(), "plan_leveling", { profession: "Blacksmithing", spec: "Goblin Engineer" })).toBe('Spec "Goblin Engineer" is not one of Blacksmithing\'s specializations. Available: Armorsmith, Weaponsmith, Master Axesmith, Master Swordsmith, Master Hammersmith.');
+    // The profession's own spec plans as before.
+    expect(ids(await data(live(), "plan_leveling", { profession: "Leatherworking", spec: "tribal leatherworking" }))).toEqual([
+      [100, 170, 15472],
+      [250, 290, 15407],
+      [290, 300, 15063],
+    ]);
   });
 
   test("reads the crafts and catalog keys once per call while cached, and nothing from deals", async () => {

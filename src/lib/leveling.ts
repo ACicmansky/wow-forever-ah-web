@@ -29,6 +29,31 @@ export const DEFAULT_MAT_SOURCES: readonly CraftMatSource[] = ["ah", "vendor", "
 /** The pattern source every trainer teaches; a recipe without it needs a pattern picked up elsewhere. */
 export const TRAINER = "trainer";
 
+/**
+ * A recipe's pattern sources: one bit of `source_mask` per `sources` kind. No bit and no pattern item is how the export
+ * encodes the standard trainer-taught recipes (515 of them, against 18 on the explicit `trainer` bit), so those read
+ * as the trainer's own. Anything else without a bit — an unknown mask, or a pattern item whose source was never
+ * listed — stays unknown: it is not trainer-taught.
+ */
+export function patternSources(sourceMask: number, patternId: number, kinds: readonly string[] | undefined): string[] {
+  if (sourceMask > 0) return (kinds ?? []).filter((_, i) => (sourceMask & (1 << i)) !== 0);
+  return sourceMask === 0 && patternId < 0 ? [TRAINER] : [];
+}
+
+/**
+ * The specializations `profession`'s recipes name, in the payload's own `specs` order — empty for a profession that
+ * has none (Alchemy, Cooking, Enchanting, First Aid, Tailoring).
+ */
+export function specsForProfession(payload: Pick<CraftsPayload, "recipes" | "professions" | "specs">, profession: string): string[] {
+  const named = new Set(payload.recipes.filter((recipe) => (payload.professions[recipe[3]] ?? "") === profession).map((recipe) => recipe[14]));
+  return (payload.specs ?? []).filter((_, i) => named.has(i));
+}
+
+/** `spec` when it is one of `profession`'s specializations; any profession (null) keeps any, and so does a caller without `specsOf`. */
+export function scopedSpec(spec: string | null, profession: string | null, specsOf?: (profession: string) => readonly string[]): string | null {
+  return spec === null || profession === null || specsOf === undefined || specsOf(profession).includes(spec) ? spec : null;
+}
+
 export type LevelingMode = "net" | "mat_cost";
 export const LEVELING_MODES: readonly LevelingMode[] = ["net", "mat_cost"];
 export type SkillColor = "orange" | "yellow" | "green" | "gray";
@@ -98,7 +123,7 @@ export function levelingRecipes(payload: CraftsPayload, nameOf: (itemId: number)
       green: g,
       gray: gr,
       patternId,
-      sources: sourceMask > 0 ? (payload.sources ?? []).filter((_, i) => (sourceMask & (1 << i)) !== 0) : [],
+      sources: patternSources(sourceMask, patternId, payload.sources),
       spec: table(payload.specs, specIdx) ?? "",
       boe: boeRaw === 0 ? 0 : boeRaw === UNKNOWN ? UNKNOWN : 1,
       matCost: ev[1],

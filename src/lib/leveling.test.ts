@@ -24,6 +24,9 @@ import {
   shoppingListText,
   skillColor,
   skillUpChance,
+  specsForProfession,
+  patternSources,
+  TRAINER,
   type LevelingQuery,
   type LevelingRecipe,
 } from "./leveling";
@@ -160,6 +163,28 @@ describe("levelingRecipes: the payload in the solver's shape", () => {
     expect(levelingRecipes({ ...PAYLOAD, mat_sources: ["ah"] as never }, (id) => NAMES.get(id) ?? null)[10]!.reagents[1]!.source).toBeNull(); // an index with no table
   });
 
+  test("the production encoding: a trainer recipe with no pattern item and no source bit reads as the trainer's own; a pattern item with no listed source does not", () => {
+    // The live export gives its 515 standard trainer-taught recipes `pattern_id -1, source_mask 0`; only 18 special rows carry the explicit `trainer` bit.
+    // The fixture mirrors that: nine of its ten trainer-taught rows have no bit, Cured Rugged Hide keeps it.
+    const maskOf = (recipe: LevelingRecipe): number => PAYLOAD.recipes[recipe.index]![13];
+    const noBit = RECIPES.filter((recipe) => recipe.sources.includes(TRAINER) && maskOf(recipe) === 0);
+    expect(noBit.map((recipe) => recipe.outputItemId)).toEqual([12361, 15872, 117, 0, 15993, 14529, 8170, 15472, 14047, 12400, 12401, 12402, 12403, 12404, 16000, 15064]);
+    expect(noBit.every((recipe) => recipe.patternId === UNKNOWN)).toBe(true);
+    expect(RECIPES.filter((recipe) => recipe.sources.includes(TRAINER) && maskOf(recipe) === 8).map((recipe) => recipe.outputItemId)).toEqual([15407]);
+    expect([byOutput(15472).sources, byOutput(15407).sources]).toEqual([["trainer"], ["trainer"]]);
+    // A pattern item whose acquisition source the export never listed (66 live rows) is not trainer-taught: its sources stay unknown.
+    const gnomish = byOutput(16001);
+    expect([gnomish.patternId, maskOf(gnomish), gnomish.sources, gnomish.spec]).toEqual([18600, 0, [], "Gnomish Engineer"]);
+    // The decoder itself: a bit per kind in the table's order; no table, no bits.
+    expect(patternSources(8, -1, PAYLOAD.sources)).toEqual(["trainer"]);
+    expect(patternSources(3, -1, PAYLOAD.sources)).toEqual(["vendor", "drop"]);
+    expect(patternSources(5, -1, PAYLOAD.sources)).toEqual(["vendor", "quest"]);
+    expect(patternSources(8, -1, undefined)).toEqual([]);
+    expect(patternSources(0, -1, undefined)).toEqual(["trainer"]); // no table at all: still the trainer's own
+    expect(patternSources(0, 15758, PAYLOAD.sources)).toEqual([]); // a pattern item, no listed source
+    expect(patternSources(UNKNOWN, UNKNOWN, PAYLOAD.sources)).toEqual([]); // an unknown mask is not the trainer encoding
+  });
+
   test("cost model: the full reagent cost, less the board's own net when the output sells", () => {
     expect(grossSale(byOutput(15063))).toBe(Math.floor(425000 * 0.95));
     expect(grossSale({ salePrice: UNKNOWN, outputQty: 1 })).toBe(0);
@@ -199,7 +224,7 @@ describe("planLeveling: the Leatherworking sample", () => {
     ]);
     expect([p.profession, p.from, p.to, p.mode]).toEqual([LW, 1, 300, "net"]);
     expect(p.eligible).toBe(6);
-    expect(p.excluded).toEqual(Object.fromEntries(EXCLUSIONS.map((key) => [key, 0])));
+    expect(p.excluded).toEqual({ ...Object.fromEntries(EXCLUSIONS.map((key) => [key, 0])), unpriced: 1 }); // the unsolved Dragonscale recipe
     const [belt, hide, leggings] = p.steps;
     // Charger's Belt: BoP and LOW demand, so full reagent cost; orange → yellow → green with the chance falling point by point.
     expect(belt!.colors).toEqual(["orange", "yellow", "green"]);
@@ -251,6 +276,34 @@ describe("planLeveling: the Leatherworking sample", () => {
     expect(clampSkillRange(-5, 200)).toEqual({ from: 1, to: 200 });
     expect(clampSkillRange(1.5, Number.NaN)).toEqual({ from: 1, to: 300 });
     expect(clampSkillRange(500, 500)).toEqual({ from: 500, to: 500 });
+  });
+
+  test("Trainer-only plans the no-bit trainer recipes across professions; a pattern item with no listed source is left out as needing another source, never as a trainer pattern", () => {
+    // Before the fix every no-bit trainer recipe decoded as "source unknown" and Trainer-only reported Skill 1–299 as one gap.
+    for (const [profession, steps, gaps] of [
+      ["Alchemy", [[275, 300, 12361]], [[1, 275]]],
+      ["Blacksmithing", [[265, 300, 15872]], [[1, 265]]],
+      ["Leatherworking", [[100, 170, 15472], [250, 300, 15407]], [[1, 100], [170, 250]]],
+    ] as const) {
+      const trainer = planLeveling(RECIPES, query({ profession, sources: ["trainer"] }));
+      expect(shape(trainer), profession).toEqual([steps, gaps]);
+      expect(trainer.patterns, profession).toEqual([]);
+    }
+    // Alchemy and Blacksmithing own nothing but trainer patterns among their priced recipes: drops or vendors alone leave them nothing.
+    // (Leatherworking's drops do plan: Living Leggings takes 275–300.)
+    for (const profession of ["Alchemy", "Blacksmithing"]) {
+      for (const sources of [["drop"], ["vendor"]]) expect(shape(planLeveling(RECIPES, query({ profession, sources }))), `${profession} ${sources.join()}`).toEqual([[], [[1, 300]]]);
+    }
+    expect(shape(planLeveling(RECIPES, query({ profession: "Leatherworking", sources: ["drop"] })))).toEqual([[[275, 300, 15060]], [[1, 275]]]);
+    expect(shape(planLeveling(RECIPES, query({ profession: "Leatherworking", sources: ["vendor"] })))).toEqual([[], [[1, 300]]]);
+    expect(planLeveling(RECIPES, query({ profession: "Alchemy", sources: ["drop"] })).excluded.source).toBe(1);
+    expect(planLeveling(RECIPES, query({ profession: "Blacksmithing", sources: ["vendor"] })).excluded.source).toBe(1);
+    // A priced pattern item with no listed source is not a trainer pattern: Trainer-only leaves it out, and unplanned it is a pattern to pick up.
+    const unlisted = recipe(5, { outputItemId: 16001, name: "Gnomish Goggles", sources: [], patternId: 18600, spec: "Gnomish Engineer" });
+    for (const sources of [["trainer"], ["drop"], ["vendor"]]) expect(planLeveling([unlisted], query({ sources, from: 1, to: 2 })).excluded.source, sources.join()).toBe(1);
+    const kept = planLeveling([unlisted], query({ from: 1, to: 2 }));
+    expect(kept.steps.map((s) => s.recipe.outputItemId)).toEqual([16001]);
+    expect(kept.patterns.map((r) => [r.outputItemId, r.patternId, r.sources])).toEqual([[16001, 18600, []]]);
   });
 
   test("the filters: pattern sources, specialization, BoP, skipped recipes, and why each recipe was left out", () => {
@@ -536,5 +589,24 @@ describe("copy-ready text and CSV rows", () => {
     expect(needOf(20.0001)).toBe(21);
     expect(needOf(19.9999)).toBe(20);
     expect(needOf(0)).toBe(0);
+  });
+});
+
+describe("specsForProfession: each profession's own specializations, in the payload's order", () => {
+  const of = (profession: string) => specsForProfession(PAYLOAD, profession);
+
+  test("the fixture mirrors the live data: Blacksmithing 5, Engineering 2, Leatherworking 3, the other five professions none", () => {
+    expect(of("Blacksmithing")).toEqual(["Armorsmith", "Weaponsmith", "Master Axesmith", "Master Swordsmith", "Master Hammersmith"]);
+    expect(of("Engineering")).toEqual(["Goblin Engineer", "Gnomish Engineer"]);
+    expect(of("Leatherworking")).toEqual(["Elemental Leatherworking", "Tribal Leatherworking", "Dragonscale Leatherworking"]);
+    for (const profession of ["Alchemy", "Cooking", "Enchanting", "First Aid", "Tailoring", "Necromancy", ""]) expect(of(profession), profession).toEqual([]);
+  });
+
+  test("the order is the specs table's, not the recipes'; a spec named twice is offered once; one no recipe names is not offered; no table, no specs", () => {
+    const row = (profIdx: number, specIdx: number): CraftsPayload["recipes"][number] => [0, 0, 1, profIdx, 0, 0, 0, 0, 0, 0, 0, [], -1, 0, specIdx, 1];
+    const payload: Pick<CraftsPayload, "recipes" | "professions" | "specs"> = { professions: ["A", "B"], specs: ["B1", "A2", "A1", "B2"], recipes: [row(0, 2), row(0, 1), row(0, 1), row(1, 0)] };
+    expect(specsForProfession(payload, "A")).toEqual(["A2", "A1"]);
+    expect(specsForProfession(payload, "B")).toEqual(["B1"]);
+    expect(specsForProfession({ ...payload, specs: undefined as never }, "A")).toEqual([]);
   });
 });

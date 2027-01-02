@@ -174,7 +174,7 @@ describe("chart range and deals tab", () => {
 });
 
 describe("parseCraftsQuery / craftsSearch (the /crafts board)", () => {
-  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking"], specs: ["Elemental Leatherworking"], sources: ["vendor", "drop", "quest", "trainer"] };
+  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking"], specs: ["Elemental Leatherworking", "Master Hammersmith"], sources: ["vendor", "drop", "quest", "trainer"] };
   const roundTrip = (patch: Partial<CraftsQuery>) => {
     const query = { ...DEFAULT_CRAFTS_QUERY, ...patch };
     const search = craftsSearch(query);
@@ -251,10 +251,20 @@ describe("parseCraftsQuery / craftsSearch (the /crafts board)", () => {
     expect(craftsItemPath(15063)).toBe("/crafts?item=15063");
     expect(parseCraftsQuery(craftsItemPath(15063).replace("/crafts", ""), META)).toEqual({ ...DEFAULT_CRAFTS_QUERY, item: 15063 });
   });
+
+  test("a specialization the picked profession does not have is dropped once each profession's own are known; every profession shown keeps any", () => {
+    const specsOf = (profession: string): readonly string[] => (profession === "Leatherworking" ? ["Elemental Leatherworking"] : []);
+    expect(parseCraftsQuery("?prof=Alchemy&spec=Elemental+Leatherworking", META, specsOf)).toMatchObject({ profession: "Alchemy", spec: null });
+    expect(parseCraftsQuery("?prof=Leatherworking&spec=Elemental+Leatherworking", META, specsOf)).toMatchObject({ profession: "Leatherworking", spec: "Elemental Leatherworking" });
+    expect(parseCraftsQuery("?prof=Leatherworking&spec=Master+Hammersmith", META, specsOf)).toMatchObject({ profession: "Leatherworking", spec: null });
+    expect(parseCraftsQuery("?spec=Master+Hammersmith", META, specsOf)?.spec).toBe("Master Hammersmith"); // all professions: any spec narrows
+    expect(parseCraftsQuery("?prof=Alchemy&spec=Elemental+Leatherworking", META)?.spec).toBe("Elemental Leatherworking"); // without the scope: the table's spec is kept
+    expect(craftsSearch(parseCraftsQuery("?prof=Alchemy&spec=Master+Hammersmith", META, specsOf)!)).toBe("?prof=Alchemy"); // the stale spec is not written back
+  });
 });
 
 describe("parseLevelingQuery / levelingSearch", () => {
-  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking", "Blacksmithing"], specs: ["Elemental Leatherworking"], sources: ["trainer", "vendor", "drop", "quest"] };
+  const META: CraftsMeta = { professions: ["Alchemy", "Leatherworking", "Blacksmithing"], specs: ["Elemental Leatherworking", "Master Hammersmith"], sources: ["trainer", "vendor", "drop", "quest"] };
   const DEFAULT_PROFESSION = "Alchemy";
   const roundTrip = (patch: Partial<LevelingQuery>) => {
     const query = { ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION, ...patch };
@@ -305,5 +315,19 @@ describe("parseLevelingQuery / levelingSearch", () => {
     expect(parseLevelingQuery("?nope=1", META, DEFAULT_PROFESSION)).toBeNull(); // no leveling key at all: nothing asked for
     expect(parseLevelingQuery("?prof=Necromancy", META, DEFAULT_PROFESSION)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION }); // a leveling key with junk only is still a leveling URL
     expect(parseLevelingQuery("?prof=Alchemy", { professions: [], specs: [], sources: [] }, "Cooking")).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: "Cooking" });
+  });
+
+  test("a specialization the profession does not have is dropped from the URL once each profession's own are known, and is not written back", () => {
+    const specsOf = (profession: string): readonly string[] => ({ Leatherworking: ["Elemental Leatherworking"], Blacksmithing: ["Master Hammersmith"] })[profession] ?? [];
+    // Alchemy has none: a spec beside it, or on the bare default plan, is junk like an unknown value.
+    expect(parseLevelingQuery("?prof=Alchemy&spec=Elemental+Leatherworking", META, DEFAULT_PROFESSION, specsOf)).toMatchObject({ profession: "Alchemy", spec: null });
+    expect(parseLevelingQuery("?spec=Master+Hammersmith", META, DEFAULT_PROFESSION, specsOf)).toEqual({ ...DEFAULT_LEVELING_QUERY, profession: DEFAULT_PROFESSION });
+    // A profession's own spec stays; another profession's does not.
+    expect(parseLevelingQuery("?prof=Leatherworking&spec=Elemental+Leatherworking", META, DEFAULT_PROFESSION, specsOf)).toMatchObject({ profession: "Leatherworking", spec: "Elemental Leatherworking" });
+    expect(parseLevelingQuery("?prof=Leatherworking&spec=Master+Hammersmith", META, DEFAULT_PROFESSION, specsOf)).toMatchObject({ profession: "Leatherworking", spec: null });
+    expect(parseLevelingQuery("?prof=Blacksmithing&spec=Master+Hammersmith", META, DEFAULT_PROFESSION, specsOf)).toMatchObject({ profession: "Blacksmithing", spec: "Master Hammersmith" });
+    // Without the scope the table's spec is kept, whatever the profession: the writer's round trip needs nothing else.
+    expect(parseLevelingQuery("?prof=Alchemy&spec=Master+Hammersmith", META, DEFAULT_PROFESSION)?.spec).toBe("Master Hammersmith");
+    expect(levelingSearch(parseLevelingQuery("?prof=Alchemy&spec=Master+Hammersmith", META, DEFAULT_PROFESSION, specsOf)!, META, DEFAULT_PROFESSION)).toBe("");
   });
 });
