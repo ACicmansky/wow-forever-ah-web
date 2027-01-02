@@ -74,8 +74,61 @@ describe("the merged tiers", () => {
     const wands = [11287, 11288, 11289, 217287, 247789, 249144, 249232, 249234, 249237, 249385]; // Lesser Magic Wand → Brilliant Wand: ten steps
     const casterOnly = WOW_CLASSES.map((wowClass) => (CASTERS.includes(wowClass) ? "core" : null));
     for (const id of wands) expect(tiersOfItem(id), `wand ${id}`).toEqual(casterOnly);
-    // Minor Wizard / Mana Oil → Wizard Oil: the casters' core, useful to a Paladin (a spell-casting melee), nobody else's.
-    for (const id of [20744, 20745, 20746, 20747, 20750]) expect(tiersOfItem(id), `oil ${id}`).toEqual([null, "useful", null, null, null, null, "core", "core", "core"]);
+    // Wizard and Mana Oils (including Brilliant): casters and hybrids share them, non-mana classes do not.
+    for (const id of [20744, 20746, 20749, 20750]) {
+      expect(tiersOfItem(id), `wizard oil ${id}`).toEqual([null, "useful", null, null, "useful", "useful", "core", "core", "core"]);
+    }
+    for (const id of [20745, 20747]) {
+      expect(tiersOfItem(id), `mana oil ${id}`).toEqual([null, "core", null, null, "core", "core", "core", "core", "core"]);
+    }
+    expect(tiersOfItem(20748), "mana oil 20748").toEqual([null, "core", null, null, "core", "core", "useful", "useful", "core"]);
+  });
+
+  test("cross-scout shared consumables, Well Fed foods, flasks, bags and caster/universal enchants stay consistent across all nine classes", () => {
+    const allPresent = (id: number, label: string) => {
+      expect(tiersOfItem(id).every((tier) => tier !== null), label).toBe(true);
+    };
+    // Well Fed +5% XP foods across all nine classes; Thistle Tea stays Rogue/Druid only; plain no-buff Everyday Meals stay off Mage.
+    for (const id of [724, 2680, 2681, 3662, 3665, 3726, 3728, 4592, 5474, 5479, 5480, 6888, 12209, 12212, 12213, 12214, 12215, 13927, 13928, 13930, 13934, 18045, 21023]) {
+      allPresent(id, `well fed ${id}`);
+      expect(isConsumableOutput(item(id)), `well fed consumable ${id}`).toBe(true);
+    }
+    expect(tiersOfItem(7676)).toEqual([null, null, null, "core", null, "core", null, null, null]);
+    for (const id of [3666, 3729, 5472, 5525, 5527, 6038, 12217, 16766, 17222, 250081]) {
+      expect(classRelevanceOf(item(id), "Mage"), `plain meal ${id}`).toBeNull();
+    }
+    // Mana potions: core for mana classes, useful for Hunter, absent for Warrior and Rogue.
+    for (const id of [2455, 3385, 3827, 6149, 13443, 13444]) {
+      expect(tiersOfItem(id), `mana potion ${id}`).toEqual([null, "core", "useful", null, "core", "core", "core", "core", "core"]);
+      expect(isConsumableOutput(item(id)), `mana potion consumable ${id}`).toBe(true);
+    }
+    // Caster flasks: at least useful for every mana class, absent for Warrior, Hunter and Rogue.
+    for (const id of [13511, 13512]) {
+      const tiers = tiersOfItem(id);
+      expect([tiers[0], tiers[2], tiers[3]], `flask non-mana ${id}`).toEqual([null, null, null]);
+      for (const idx of [1, 4, 5, 6, 7, 8]) expect(tiers[idx], `flask ${id} ${WOW_CLASSES[idx]}`).not.toBeNull();
+      expect(isConsumableOutput(item(id)), `flask consumable ${id}`).toBe(true);
+    }
+    // Discolored Healing Potions and Troll's Blood elixirs: at least useful for every class.
+    for (const id of [4596, 241650, 247239, 247240, 247241, 247242, 3382, 3388, 3826, 20004]) {
+      allPresent(id, `shared potion/elixir ${id}`);
+      expect(isConsumableOutput(item(id)), `shared consumable ${id}`).toBe(true);
+    }
+    // Universal Tailoring bags: present for every class and never consumable.
+    for (const id of [4238, 4240, 4241, 4245, 5762, 5763, 5764, 5765, 10050, 10051, 14046, 14155, 14156]) {
+      allPresent(id, `bag ${id}`);
+      expect(isConsumableOutput(item(id)), `bag non-consumable ${id}`).toBe(false);
+    }
+    // Oils remain consumable.
+    for (const id of [20744, 20745, 20746, 20747, 20748, 20749, 20750]) {
+      expect(isConsumableOutput(item(id)), `oil consumable ${id}`).toBe(true);
+    }
+    // Universal and mana-class Enchanting spells.
+    expect(tiersOfSpell(20025).every((tier) => tier !== null)).toBe(true);
+    for (const spellId of [20008, 20028]) {
+      const tiers = tiersOfSpell(spellId);
+      for (const idx of [1, 4, 5, 6, 7, 8]) expect(tiers[idx], `spell ${spellId} ${WOW_CLASSES[idx]}`).not.toBeNull();
+    }
   });
 
   test("the three enchant encodings merged into spell ids: a negated id, `spell:<id>`, and a per-class spells block all read the same", () => {

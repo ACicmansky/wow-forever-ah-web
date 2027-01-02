@@ -617,7 +617,14 @@ describe("planLeveling: the class preference", () => {
     expect(picked(classed([bar(100), fading], "Druid", { from: 1, to: 4 }))).toEqual([[[1, 1, 3, "core"], [0, 3, 4, null]], []]);
     expect(picked(classed([bar(100), { ...fading, outputItemId: POTION }], "Druid", { from: 1, to: 4 }))).toEqual([[[1, 1, 4, "core"]], []]);
     // Gear that comes back later in the plan (the cheapest again on its plain price) is still badged with its tier.
-    expect(picked(classed([bar(0), { ...leggings, gray: 3 }], "Druid", { from: 1, to: 4 }))).toEqual([[[0, 1, 4, null]], []]);
+    expect(picked(classed([{ ...bar(100), yellow: 4, green: 4, gray: 4 }, leggings], "Druid", { from: 1, to: 5 }))).toEqual([
+      [
+        [1, 1, 3, "core"],
+        [0, 3, 4, null],
+        [1, 4, 5, "core"],
+      ],
+      [],
+    ]);
   });
 
   test("an exact tie at the discounted score goes to the higher discount, whatever the snapshot order, before the usual chance / cost tie-breaks", () => {
